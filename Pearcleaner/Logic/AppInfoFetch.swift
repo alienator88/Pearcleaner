@@ -228,6 +228,7 @@ class MetadataAppInfoFetcher {
         // Read the icon from the real bundle; the outer wrapper of an iOS app is a
         // container directory and does not always carry a usable icon.
         let appIcon = AppInfoUtils.fetchAppIcon(for: bundlePath, wrapped: false)
+            ?? AppInfoUtils.fetchAppIcon(for: path, wrapped: wrapped)
         let dateValues = try? path.resourceValues(forKeys: [
             .creationDateKey, .contentModificationDateKey, .addedToDirectoryDateKey
         ])
