@@ -245,12 +245,18 @@ func getSortedApps(paths: [String], useStreaming: Bool = false) -> [AppInfo] {
                                 let appPath = appURL.path
 
                                 // Use mini version for fast initial load
-                                if let appMetadata = metadataDictionary[appPath] {
-                                    return MetadataAppInfoFetcher.getAppInfoMini(fromMetadata: appMetadata, atPath: appURL)
-                                } else {
-                                    // Fallback to full version if no metadata
-                                    return AppInfoFetcher.getAppInfo(atPath: appURL)?.toMini()
+                                if let appMetadata = metadataDictionary[appPath],
+                                   let mini = MetadataAppInfoFetcher.getAppInfoMini(fromMetadata: appMetadata, atPath: appURL) {
+                                    return mini
                                 }
+
+                                // Fallback when metadata is missing OR incomplete (Spotlight indexing disabled/not indexed)
+                                if let mini = MetadataAppInfoFetcher.getAppInfoMiniFromDisk(atPath: appURL) {
+                                    return mini
+                                }
+
+                                // Last resort: full version
+                                return AppInfoFetcher.getAppInfo(atPath: appURL)?.toMini()
                             }
                         }
 
@@ -320,10 +326,15 @@ func getSortedApps(paths: [String], useStreaming: Bool = false) -> [AppInfo] {
                             if let appMetadata = metadataDictionary[appPath],
                                let mini = MetadataAppInfoFetcher.getAppInfoMini(fromMetadata: appMetadata, atPath: appURL) {
                                 return MetadataAppInfoFetcher.upgradeToFullAppInfo(mini: mini)
-                            } else {
-                                // Fallback to direct full version
-                                return AppInfoFetcher.getAppInfo(atPath: appURL)
                             }
+
+                            // Fallback when metadata is missing OR incomplete (Spotlight indexing disabled/not indexed)
+                            if let mini = MetadataAppInfoFetcher.getAppInfoMiniFromDisk(atPath: appURL) {
+                                return MetadataAppInfoFetcher.upgradeToFullAppInfo(mini: mini)
+                            }
+
+                            // Last resort: direct full version
+                            return AppInfoFetcher.getAppInfo(atPath: appURL)
                         }
                     }
 
