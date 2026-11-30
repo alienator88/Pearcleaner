@@ -197,6 +197,79 @@ class MetadataAppInfoFetcher {
 
     // MARK: - Phase 2: Upgrade to Full AppInfo
 
+    // MARK: - Phase 1 Fallback: Build AppInfoMini From Disk
+
+    /// Build a lightweight AppInfoMini directly from the app bundle when Spotlight
+    /// metadata is unavailable or incomplete (for example when `mdutil` indexing is
+    /// disabled and `kMDItemCFBundleIdentifier` comes back nil).
+    /// This avoids the expensive full AppInfo path so initial loading stays fast.
+    static func getAppInfoMiniFromDisk(atPath path: URL) -> AppInfoMini? {
+        let wrapped = AppInfoFetcher.isDirectoryWrapped(path: path)
+        let bundlePath = wrapped ? wrappedBundlePath(for: path) : path
+
+        guard let bundlePath,
+              let infoDict = readBundleInfoPlist(at: bundlePath),
+              let bundleIdentifier = infoDict["CFBundleIdentifier"] as? String,
+              !bundleIdentifier.isEmpty else {
+            return nil
+        }
+
+        let shortVersion = infoDict["CFBundleShortVersionString"] as? String ?? ""
+        let buildVersion = infoDict["CFBundleVersion"] as? String ?? ""
+        let version = shortVersion.isEmpty ? buildVersion : shortVersion
+
+        let appName: String = {
+            let displayName = (infoDict["CFBundleDisplayName"] as? String)
+                ?? (infoDict["CFBundleName"] as? String)
+                ?? ""
+            return displayName.isEmpty ? path.deletingPathExtension().lastPathComponent : displayName
+        }()
+
+        let appIcon = AppInfoUtils.fetchAppIcon(for: path, wrapped: wrapped)
+        let dateValues = try? path.resourceValues(forKeys: [
+            .creationDateKey, .contentModificationDateKey, .addedToDirectoryDateKey
+        ])
+
+        return AppInfoMini(
+            id: UUID(),
+            path: bundlePath,
+            bundleIdentifier: bundleIdentifier,
+            appName: appName,
+            appVersion: version,
+            appIcon: appIcon,
+            system: !path.path.contains(NSHomeDirectory()),
+            bundleSize: totalSizeOnDisk(for: path),
+            creationDate: dateValues?.creationDate,
+            contentChangeDate: dateValues?.contentModificationDate,
+            lastUsedDate: nil,
+            dateAdded: dateValues?.addedToDirectoryDate
+        )
+    }
+
+    /// Locate the real .app bundle inside an iOS/macOS wrapper directory
+    private static func wrappedBundlePath(for path: URL) -> URL? {
+        let wrapperURL = path.appendingPathComponent("Wrapper")
+        guard let contents = try? FileManager.default.contentsOfDirectory(
+            at: wrapperURL, includingPropertiesForKeys: nil
+        ) else {
+            return nil
+        }
+        return contents.first(where: { $0.pathExtension == "app" })
+    }
+
+    /// Read an app's Info.plist, supporting both macOS bundles (`Contents/Info.plist`)
+    /// and unwrapped iOS app bundles that keep `Info.plist` at the bundle root.
+    private static func readBundleInfoPlist(at path: URL) -> [String: Any]? {
+        if let infoDict = readInfoPlistDirect(at: path) {
+            return infoDict
+        }
+        let rootPlist = path.appendingPathComponent("Info.plist")
+        if let infoDict = NSDictionary(contentsOf: rootPlist) as? [String: Any] {
+            return infoDict
+        }
+        return Bundle(url: path)?.infoDictionary
+    }
+
     /// Upgrade AppInfoMini to full AppInfo with all expensive properties
     /// Runs expensive operations: arch, entitlements, cask lookup, team identifier
     static func upgradeToFullAppInfo(mini: AppInfoMini) -> AppInfo {
