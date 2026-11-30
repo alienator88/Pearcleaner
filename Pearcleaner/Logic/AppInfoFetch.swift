@@ -225,14 +225,18 @@ class MetadataAppInfoFetcher {
             return displayName.isEmpty ? path.deletingPathExtension().lastPathComponent : displayName
         }()
 
-        let appIcon = AppInfoUtils.fetchAppIcon(for: path, wrapped: wrapped)
+        // Read the icon from the real bundle; the outer wrapper of an iOS app is a
+        // container directory and does not always carry a usable icon.
+        let appIcon = AppInfoUtils.fetchAppIcon(for: bundlePath, wrapped: false)
         let dateValues = try? path.resourceValues(forKeys: [
             .creationDateKey, .contentModificationDateKey, .addedToDirectoryDateKey
         ])
 
+        // Keep the originally collected path so `upgradeToFullAppInfo` can still
+        // detect wrapper layouts via `isDirectoryWrapped`, matching the metadata path.
         return AppInfoMini(
             id: UUID(),
-            path: bundlePath,
+            path: path,
             bundleIdentifier: bundleIdentifier,
             appName: appName,
             appVersion: version,
