@@ -66,8 +66,11 @@ final class SpaceLensViewModel: ObservableObject {
         if withPrivilege || !FullDiskAccessProbe.targetMayHitTCC(target.path)
             || FullDiskAccessProbe.isGranted() {
             phase = .scanning(target.path)
+            ViewActivityManager.shared.begin(.spaceLens, label: String(localized: "Scanning disk usage"))
         } else {
             phase = .waitingForPermissions(target.path)
+            // No activity entry while parked on the permission wait: there is
+            // no work running, and a spinner would claim otherwise.
             return
         }
 
@@ -99,6 +102,13 @@ final class SpaceLensViewModel: ObservableObject {
                     }
                 } else if case .scanning = self.phase {
                     self.phase = .cancelled
+                }
+                // This run owned the scanning activity only when it started
+                // one (startScan skips it while parked on the permission
+                // wait). Match on the phase this run left behind, not on a
+                // post-transition re-read that can never match.
+                if self.phase == .complete || self.phase == .cancelled {
+                    ViewActivityManager.shared.end(.spaceLens)
                 }
                 if self.focusedNodeID != nil && self.rootNode?.child(withID: self.focusedNodeID!) == nil {
                     self.focusedNodeID = nil
@@ -145,6 +155,7 @@ final class SpaceLensViewModel: ObservableObject {
         }
         if case .scanning = phase {
             phase = .cancelled
+            ViewActivityManager.shared.end(.spaceLens)
         } else if case .waitingForPermissions = phase {
             phase = .cancelled
         }
@@ -217,11 +228,19 @@ final class SpaceLensViewModel: ObservableObject {
             guard let self else { return }
             await MainActor.run {
                 self.runningChildScanCount += 1
+                // Lazy drill-downs and post-trash rescans count as background
+                // work too; they reuse the same page activity slot.
+                if self.runningChildScanCount == 1 {
+                    ViewActivityManager.shared.begin(.spaceLens, label: String(localized: "Scanning folders"))
+                }
             }
             let replacement = try? await operation()
             await MainActor.run {
                 self.runningChildScanCount = max(0, self.runningChildScanCount - 1)
                 self.childScanTasks.removeValue(forKey: key)
+                if self.runningChildScanCount == 0 {
+                    ViewActivityManager.shared.end(.spaceLens)
+                }
                 // A cancelled child scan leaves half-walked results behind; applying
                 // them would clobber the tree with wrong sizes right after Cancel
                 guard !Task.isCancelled else { return }

@@ -94,6 +94,9 @@ class HomebrewManager: ObservableObject {
     }
 
     func refreshAll() async {
+        ViewActivityManager.shared.begin(.homebrew, label: String(localized: "Refreshing Homebrew"))
+        defer { ViewActivityManager.shared.end(.homebrew) }
+
         async let packages: Void = loadInstalledPackages()
         async let taps: Void = loadTaps()
         async let version: Void = loadBrewVersion()
@@ -104,6 +107,9 @@ class HomebrewManager: ObservableObject {
     }
 
     func refreshMaintenance() async {
+        ViewActivityManager.shared.begin(.homebrew, label: String(localized: "Running brew maintenance"))
+        defer { ViewActivityManager.shared.end(.homebrew) }
+
         // Toggle trigger immediately to notify MaintenanceSection to re-run checks
         maintenanceRefreshTrigger.toggle()
 
