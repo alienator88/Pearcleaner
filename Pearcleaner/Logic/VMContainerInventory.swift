@@ -23,12 +23,27 @@ struct VMContainerGroup: Identifiable {
         var id: String { rawValue }
     }
 
-    let id = UUID()
+    let id: UUID
     let tool: String
     let toolIcon: String
     let backend: String
     let items: [Item]
     let note: String?
+
+    init(
+        tool: String,
+        toolIcon: String,
+        backend: String,
+        items: [Item],
+        note: String?
+    ) {
+        self.id = UUID()
+        self.tool = tool
+        self.toolIcon = toolIcon
+        self.backend = backend
+        self.items = items
+        self.note = note
+    }
 
     struct Item: Identifiable {
         enum Safety {
@@ -36,7 +51,7 @@ struct VMContainerGroup: Identifiable {
             case destructive    // user data inside, irreversible
         }
 
-        let id = UUID()
+        let id: UUID
         let kind: Section
         let name: String
         let detail: String?
@@ -48,6 +63,33 @@ struct VMContainerGroup: Identifiable {
         let deleteCommand: [String]?     // CLI path + args, nil = not supported
         let stopCommand: [String]?        // CLI to stop a running item, nil = not supported
         let hostPath: String?            // on-disk artifact backing this item
+
+        init(
+            kind: Section,
+            name: String,
+            detail: String?,
+            sizeBytes: Int64,
+            provisionedBytes: Int64?,
+            isRunning: Bool,
+            safety: Safety,
+            tool: String,
+            deleteCommand: [String]?,
+            stopCommand: [String]?,
+            hostPath: String?
+        ) {
+            self.id = UUID()
+            self.kind = kind
+            self.name = name
+            self.detail = detail
+            self.sizeBytes = sizeBytes
+            self.provisionedBytes = provisionedBytes
+            self.isRunning = isRunning
+            self.safety = safety
+            self.tool = tool
+            self.deleteCommand = deleteCommand
+            self.stopCommand = stopCommand
+            self.hostPath = hostPath
+        }
 
         var badge: String {
             switch kind {
@@ -81,18 +123,26 @@ struct VMRuntimeProcessEnvironment {
 
 enum VMContainerScanner {
     /// Tool keys the scanner reports; groups arrive keyed by these.
-    static var toolKeys: [String] { scanners.map { $0.tool } }
+    static let toolKeys = ["Docker", "Docker Desktop", "Colima", "Lima", "OrbStack", "UTM", "minikube"]
 
-    private static let scanners: [(tool: String, scan: (String, VMRuntimeProcessEnvironment) -> [VMContainerGroup])] = [
-        (tool: "Docker", scan: scanDocker(home:env:)),
-        (tool: "Docker Desktop", scan: { scanDockerDesktop(home: $0, env: $1).map { [$0] } ?? [] }),
-        (tool: "Colima", scan: scanColima(home:env:)),
-        (tool: "Lima", scan: scanLima(home:env:)),
-        (tool: "OrbStack", scan: { scanOrbStack(home: $0, env: $1).map { [$0] } ?? [] }),
-        // UTM is filesystem-only: no CLI lookup, bundles under the app container.
-        (tool: "UTM", scan: { scanUTM(home: $0).map { [$0] } ?? [] }),
-        (tool: "minikube", scan: { scanMinikube(home: $0, env: $1).map { [$0] } ?? [] })
-    ]
+    /// Dispatches one tool's scan. UTM is filesystem-only: no CLI lookup,
+    /// bundles under the app container.
+    static func runScan(
+        tool: String,
+        home: String,
+        env: VMRuntimeProcessEnvironment
+    ) -> [VMContainerGroup] {
+        switch tool {
+        case "Docker": return scanDocker(home: home, env: env)
+        case "Docker Desktop": return scanDockerDesktop(home: home, env: env).map { [$0] } ?? []
+        case "Colima": return scanColima(home: home, env: env)
+        case "Lima": return scanLima(home: home, env: env)
+        case "OrbStack": return scanOrbStack(home: home, env: env).map { [$0] } ?? []
+        case "UTM": return scanUTM(home: home).map { [$0] } ?? []
+        case "minikube": return scanMinikube(home: home, env: env).map { [$0] } ?? []
+        default: return []
+        }
+    }
 
     /// Scans every runtime in parallel and reports each tool's groups as
     /// they arrive, so a slow daemon delays only its own section.
@@ -105,13 +155,13 @@ enum VMContainerScanner {
         let workQueue = DispatchQueue.global(qos: .userInitiated)
         let scanGroup = DispatchGroup()
 
-        for scanner in scanners {
+        for tool in toolKeys {
             scanGroup.enter()
             workQueue.async {
-                let groups = scanner.scan(home, environment)
+                let groups = runScan(tool: tool, home: home, env: environment)
                 // Enqueued before leave, so main's FIFO order runs every
                 // onResult before onComplete.
-                DispatchQueue.main.async { onResult(scanner.tool, groups) }
+                DispatchQueue.main.async { onResult(tool, groups) }
                 scanGroup.leave()
             }
         }
@@ -580,33 +630,33 @@ enum VMContainerScanner {
 
     /// On-disk bytes for sparse files (VM disks): logical size vastly overstates
     /// real usage, st_blocks*512 counts allocated blocks instead.
-    private static func sparseFileSize(at path: String) -> Int64 {
+    static func sparseFileSize(at path: String) -> Int64 {
         var st = stat()
         guard stat(path, &st) == 0 else { return 0 }
         let physical = Int64(st.st_blocks) * 512
         return physical > 0 ? physical : fileSize(at: path)
     }
 
-    private static func fileSize(at path: String) -> Int64 {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
-              let size = attributes[.size] as? NSNumber else { return 0 }
-        return size.int64Value
+    static func fileSize(at path: String) -> Int64 {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return 0 }
+        return Int64(st.st_size)
     }
 
     static func directorySize(at path: String) -> Int64 {
         let url = URL(fileURLWithPath: path)
-        guard let enumerator = FileManager.default.enumerator(
+        var total: Int64 = 0
+        if let enumerator = FileManager.default.enumerator(
             at: url,
             includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey],
             options: [.skipsHiddenFiles]
-        ) else { return 0 }
-
-        var total: Int64 = 0
-        for case let fileURL as URL in enumerator {
-            guard let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey]),
-                  values.isDirectory != true,
-                  let fileSize = values.fileSize else { continue }
-            total += Int64(fileSize)
+        ) {
+            for case let fileURL as URL in enumerator {
+                guard let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey]),
+                      values.isDirectory != true,
+                      let fileSize = values.fileSize else { continue }
+                total += Int64(fileSize)
+            }
         }
         return total
     }

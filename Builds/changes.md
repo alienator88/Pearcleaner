@@ -1,5 +1,6 @@
 ### What's New
 
+- [x] Standalone test harness (TestsPackages/VMContainerCoverage) drives the VM/container listing code to full llvm-cov coverage with scripted CLI environments, no real runtime installs needed
 - [x] VM and container runtimes scan in parallel and stream into the Development list as their own collapsible sections (Docker, Colima, Lima, OrbStack, UTM, minikube), collapsed by default, sharing the path sort options and the search bar; a slow docker daemon delays only its own section, with a loading header and scan row until it lands
 - [x] Space Lens: right-click a folder tile to rescan just that subtree. The fresh figure replaces the old one and ancestors rebalance without a full re-measure
 - [x] Session elevation: privileged tasks (root scans, snapshots, leftover removal, root thinning, brew uninstall) ask for your password once per session and never install a privileged helper; nothing appears in Login Items and nothing is left behind when Pearcleaner quits
