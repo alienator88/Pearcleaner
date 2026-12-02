@@ -15,13 +15,23 @@ concurrency:
 jobs:
   build:
     name: Build and attach DMG to latest release
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache SwiftPM dependencies
+        # Keyed on the lockfile only: package downloads and checkouts are
+        # reusable across unrelated source changes, but a dependency bump
+        # invalidates the cache.
+        uses: actions/cache@v4
+        with:
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('Pearcleaner.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          path: |
+            $RUNNER_TEMP/derived/SourcePackages
+
       - name: Resolve SwiftPM dependencies
-        run: xcodebuild -project Pearcleaner.xcodeproj -resolvePackageDependencies
+        run: xcodebuild -project Pearcleaner.xcodeproj -resolvePackageDependencies -derivedDataPath "$RUNNER_TEMP/derived"
 
       - name: Build Release app
         env:
