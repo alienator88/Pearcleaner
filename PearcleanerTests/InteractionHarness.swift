@@ -652,6 +652,14 @@ final class InteractionHarness: NSObject {
         spinLoop(0.3)
     }
 
+    /// True only when this process is real frontmost (not just NSApp.isActive,
+    /// which lies under macOS 26 focus-steal prevention) and the window is key.
+    func isTrulyFrontmost() -> Bool {
+        guard NSApp.isActive, window?.isKeyWindow == true else { return false }
+        guard let front = NSWorkspace.shared.frontmostApplication else { return false }
+        return front.processIdentifier == ProcessInfo.processInfo.processIdentifier
+    }
+
     /// Open a menu and pick an item by label: the experiment-proven route.
     /// AXShowMenu opens the menu; a background thread then walks the app AX
     /// tree for the menu item and AXPresses it, which closes the menu and
@@ -669,7 +677,17 @@ final class InteractionHarness: NSObject {
         if let panel = window as? NSPanel {
             panel.styleMask.remove(.nonactivatingPanel)
         }
+        // macOS 26 focus-steal prevention: NSApp.isActive can be true while
+        // another app is still real frontmost, and AXShowMenu silently
+        // no-ops then. Gate on verified frontmost, retrying the activation
+        // pumps until the window server agrees.
         let pid = ProcessInfo.processInfo.processIdentifier
+        let frontGate = Date().addingTimeInterval(10.0)
+        while !isTrulyFrontmost() && Date() < frontGate {
+            NSApp.activate(ignoringOtherApps: true)
+            window?.makeKeyAndOrderFront(nil)
+            spinLoop(0.3)
+        }
         let picker = Thread {
             Thread.sleep(forTimeInterval: 0.2)
             let app = AXUIElementCreateApplication(pid as pid_t)
