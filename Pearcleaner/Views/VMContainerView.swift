@@ -20,25 +20,10 @@ struct VMContainerGroupView: View {
     let onToggle: () -> Void
     let onItemDeleted: () -> Void
 
-    /// Catalog environments share tool names ("Docker", "OrbStack"), so the
-    /// backend tells the two apart inside one list.
-    private var sectionTitle: String {
-        group.backend.isEmpty || group.backend == group.tool
-            ? group.tool
-            : "\(group.tool) (\(group.backend))"
-    }
+    private var sectionTitle: String { VMContainerPresentation.sectionTitle(for: group) }
 
     private func sortedItems(_ items: [VMContainerGroup.Item]) -> [VMContainerGroup.Item] {
-        items.sorted { left, right in
-            switch sortOption {
-            case .size:
-                if left.sizeBytes != right.sizeBytes { return left.sizeBytes > right.sizeBytes }
-                return left.name.localizedCaseInsensitiveCompare(right.name) == .orderedAscending
-            case .name, .age, .folder:
-                // Items carry no dates or folders, so those fall back to name order.
-                return left.name.localizedCaseInsensitiveCompare(right.name) == .orderedAscending
-            }
-        }
+        VMContainerPresentation.sortedItems(items, by: sortOption)
     }
 
     var body: some View {

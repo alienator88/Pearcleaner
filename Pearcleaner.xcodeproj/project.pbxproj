@@ -30,6 +30,7 @@
 		C770D7DB2CE7C9AD00B3492A /* DevelopmentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C770D7DA2CE7C9A100B3492A /* DevelopmentView.swift */; };
 		C7DD000BDE00000100000002 /* DevEnvProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DD000ADE00000100000001 /* DevEnvProcess.swift */; };
 		C7DD000BDE00000200000004 /* VMContainerInventory.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DD0000ADE00000200000003 /* VMContainerInventory.swift */; };
+		C7DD000BDE00000500000010 /* VMContainerPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DD0000ADE00000500000009 /* VMContainerPresentation.swift */; };
 		C7DD000BDE00000300000006 /* VMContainerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DD0000ADE00000300000005 /* VMContainerView.swift */; };
 		C7DD000BDE00000400000008 /* DevPathCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DD0000ADE00000400000007 /* DevPathCatalog.swift */; };
 		C7DD000ADE00000500000009 /* ViewActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewActivityManager.swift; sourceTree = "<group>"; };
@@ -140,6 +141,7 @@
 		C770D7DA2CE7C9A100B3492A /* DevelopmentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevelopmentView.swift; sourceTree = "<group>"; };
 		C7DD000ADE00000100000001 /* DevEnvProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevEnvProcess.swift; sourceTree = "<group>"; };
 		C7DD0000ADE00000200000003 /* VMContainerInventory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VMContainerInventory.swift; sourceTree = "<group>"; };
+		C7DD0000ADE00000500000009 /* VMContainerPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VMContainerPresentation.swift; sourceTree = "<group>"; };
 		C7DD0000ADE00000300000005 /* VMContainerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VMContainerView.swift; sourceTree = "<group>"; };
 		C7DD0000ADE00000400000007 /* DevPathCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevPathCatalog.swift; sourceTree = "<group>"; };
 		C77B90002AF18E2E009CC655 /* Pearcleaner.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Pearcleaner.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -284,6 +286,7 @@
 				C7F539372AF60865007DF1B2 /* Utilities.swift */,
 				C7DD000ADE00000100000001 /* DevEnvProcess.swift */,
 				C7DD0000ADE00000200000003 /* VMContainerInventory.swift */,
+				C7DD0000ADE00000500000009 /* VMContainerPresentation.swift */,
 				C7C693E92E9D73DD0081CF25 /* AppsUpdater */,
 				C7923DCC2E90807F005C5632 /* Brew */,
 				C783F8FD2E903707003450E7 /* FileSearch */,
@@ -628,6 +631,7 @@
 				C770D7DB2CE7C9AD00B3492A /* DevelopmentView.swift in Sources */,
 				C7DD000BDE00000100000002 /* DevEnvProcess.swift in Sources */,
 				C7DD000BDE00000200000004 /* VMContainerInventory.swift in Sources */,
+				C7DD000BDE00000500000010 /* VMContainerPresentation.swift in Sources */,
 				C7DD000BDE00000300000006 /* VMContainerView.swift in Sources */,
 				C7DD000BDE00000400000008 /* DevPathCatalog.swift in Sources */,
 				C7DD000BDE00000500000010 /* ViewActivityManager.swift in Sources */,

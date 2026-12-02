@@ -21,8 +21,6 @@ struct VMContainerGroup: Identifiable {
         case machines = "VMs"
 
         var id: String { rawValue }
-
-        var title: String { rawValue }
     }
 
     let id = UUID()
@@ -63,34 +61,54 @@ struct VMContainerGroup: Identifiable {
     }
 }
 
+/// Process and home-directory boundary the scanners run against. Production
+/// uses real CLIs; tests inject scripted responses so every scanner branch
+/// runs deterministically without the tools being installed.
+struct VMRuntimeProcessEnvironment {
+    let home: () -> String
+    let locate: (String) -> String?
+    let run: (_ path: String, _ arguments: [String], _ timeout: TimeInterval) -> String?
+    let fileExists: (String) -> Bool
+
+    /// The real machine: brew and app-bundle CLIs, the user's home directory.
+    static let live = VMRuntimeProcessEnvironment(
+        home: { NSHomeDirectory() },
+        locate: { DevEnvProcess.which($0) },
+        run: { DevEnvProcess.run($0, $1, timeout: $2) },
+        fileExists: { FileManager.default.fileExists(atPath: $0) }
+    )
+}
+
 enum VMContainerScanner {
     /// Tool keys the scanner reports; groups arrive keyed by these.
     static var toolKeys: [String] { scanners.map { $0.tool } }
 
-    private static let scanners: [(tool: String, scan: (String) -> [VMContainerGroup])] = [
-        (tool: "Docker", scan: scanDocker(home:)),
-        (tool: "Docker Desktop", scan: { scanDockerDesktop(home: $0).map { [$0] } ?? [] }),
-        (tool: "Colima", scan: scanColima(home:)),
-        (tool: "Lima", scan: scanLima(home:)),
-        (tool: "OrbStack", scan: { scanOrbStack(home: $0).map { [$0] } ?? [] }),
+    private static let scanners: [(tool: String, scan: (String, VMRuntimeProcessEnvironment) -> [VMContainerGroup])] = [
+        (tool: "Docker", scan: scanDocker(home:env:)),
+        (tool: "Docker Desktop", scan: { scanDockerDesktop(home: $0, env: $1).map { [$0] } ?? [] }),
+        (tool: "Colima", scan: scanColima(home:env:)),
+        (tool: "Lima", scan: scanLima(home:env:)),
+        (tool: "OrbStack", scan: { scanOrbStack(home: $0, env: $1).map { [$0] } ?? [] }),
+        // UTM is filesystem-only: no CLI lookup, bundles under the app container.
         (tool: "UTM", scan: { scanUTM(home: $0).map { [$0] } ?? [] }),
-        (tool: "minikube", scan: { scanMinikube(home: $0).map { [$0] } ?? [] })
+        (tool: "minikube", scan: { scanMinikube(home: $0, env: $1).map { [$0] } ?? [] })
     ]
 
     /// Scans every runtime in parallel and reports each tool's groups as
     /// they arrive, so a slow daemon delays only its own section.
     static func scanStreaming(
         onResult: @escaping (String, [VMContainerGroup]) -> Void,
-        onComplete: @escaping () -> Void
+        onComplete: @escaping () -> Void,
+        environment: VMRuntimeProcessEnvironment = .live
     ) {
-        let home = NSHomeDirectory()
+        let home = environment.home()
         let workQueue = DispatchQueue.global(qos: .userInitiated)
         let scanGroup = DispatchGroup()
 
         for scanner in scanners {
             scanGroup.enter()
             workQueue.async {
-                let groups = scanner.scan(home)
+                let groups = scanner.scan(home, environment)
                 // Enqueued before leave, so main's FIFO order runs every
                 // onResult before onComplete.
                 DispatchQueue.main.async { onResult(scanner.tool, groups) }
@@ -131,20 +149,20 @@ enum VMContainerScanner {
         let BuildCache: [BuildCacheEntry]?
     }
 
-    private static func scanDocker(home: String) -> [VMContainerGroup] {
-        guard let docker = DevEnvProcess.which("docker") else { return [] }
+    private static func scanDocker(home: String, env: VMRuntimeProcessEnvironment) -> [VMContainerGroup] {
+        guard let docker = env.locate("docker") else { return [] }
 
         // Identify the backend from the active context so the header is honest
         // (a bare docker CLI usually fronts colima or orbstack, not Docker Desktop).
         var backend = "Docker"
-        if let contextOut = DevEnvProcess.run(docker, ["context", "show"], timeout: 5) {
+        if let contextOut = env.run(docker, ["context", "show"], 5) {
             let ctx = contextOut.trimmingCharacters(in: .whitespacesAndNewlines)
             if ctx.contains("colima") { backend = "colima" }
             else if ctx.contains("orbstack") { backend = "OrbStack" }
             else if ctx.contains("rancher") { backend = "Rancher Desktop" }
         }
 
-        guard let json = DevEnvProcess.run(docker, ["system", "df", "-v", "--format", "json"], timeout: 15),
+        guard let json = env.run(docker, ["system", "df", "-v", "--format", "json"], 15),
               let data = json.data(using: .utf8),
               let decoded = try? JSONDecoder().decode(DockerDfJSON.self, from: data) else {
             return [VMContainerGroup(tool: "Docker", toolIcon: "cube.transparent", backend: backend, items: [], note: "daemon not running or not installed")]
@@ -155,7 +173,7 @@ enum VMContainerScanner {
         // `system df` does not report container state; `docker ps` lists only
         // running containers, so a hit means the container is up.
         var runningContainers: Set<String> = []
-        if let psOut = DevEnvProcess.run(docker, ["ps", "--format", "{{.Names}}"], timeout: 10) {
+        if let psOut = env.run(docker, ["ps", "--format", "{{.Names}}"], 10) {
             runningContainers = Set(psOut.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) })
         }
 
@@ -236,7 +254,7 @@ enum VMContainerScanner {
 
     // MARK: - Docker Desktop (the .app VM disk; images live inside it)
 
-    private static func scanDockerDesktop(home: String) -> VMContainerGroup? {
+    private static func scanDockerDesktop(home: String, env: VMRuntimeProcessEnvironment) -> VMContainerGroup? {
         // Only meaningful when the app is actually installed; without it the
         // sparse bundle below is leftover data, which still shows for cleanup.
         let appPath = "/Applications/Docker.app"
@@ -244,7 +262,7 @@ enum VMContainerScanner {
         let diskPath = "\(dataDir)/Docker.raw"
         guard FileManager.default.fileExists(atPath: diskPath) else { return nil }
 
-        let running = DevEnvProcess.run("/usr/bin/pgrep", ["-x", "Docker Desktop"], timeout: 5) != nil
+        let running = env.run("/usr/bin/pgrep", ["-x", "Docker Desktop"], 5) != nil
             || FileManager.default.fileExists(atPath: "\(dataDir)/Docker.raw.sqsh")
 
         // Quitting the app is the only stop command; Docker.raw must not be
@@ -254,7 +272,7 @@ enum VMContainerScanner {
         return VMContainerGroup(
             tool: "Docker Desktop",
             toolIcon: "cube.transparent",
-            backend: FileManager.default.fileExists(atPath: appPath) ? "Docker.app VM" : "Docker.app removed, disk left behind",
+            backend: env.fileExists(appPath) ? "Docker.app VM" : "Docker.app removed, disk left behind",
             items: [VMContainerGroup.Item(
                 kind: .machines,
                 name: "Docker.raw",
@@ -283,12 +301,12 @@ enum VMContainerScanner {
         let memory: Int?
     }
 
-    private static func scanColima(home: String) -> [VMContainerGroup] {
+    private static func scanColima(home: String, env: VMRuntimeProcessEnvironment) -> [VMContainerGroup] {
         let colimaHome = "\(home)/.colima"
         guard FileManager.default.fileExists(atPath: colimaHome),
-              let colima = DevEnvProcess.which("colima") else { return [] }
+              let colima = env.locate("colima") else { return [] }
 
-        guard let json = DevEnvProcess.run(colima, ["list", "--json"], timeout: 10) else {
+        guard let json = env.run(colima, ["list", "--json"], 10) else {
             return [filesystemFallbackColima(home: home, tool: "Colima", cliPath: colima)]
         }
 
@@ -365,12 +383,12 @@ enum VMContainerScanner {
         let disk: Int?
     }
 
-    private static func scanLima(home: String) -> [VMContainerGroup] {
+    private static func scanLima(home: String, env: VMRuntimeProcessEnvironment) -> [VMContainerGroup] {
         let limaHome = "\(home)/.lima"
         guard FileManager.default.fileExists(atPath: limaHome),
-              let limactl = DevEnvProcess.which("limactl") else { return [] }
+              let limactl = env.locate("limactl") else { return [] }
 
-        guard let json = DevEnvProcess.run(limactl, ["list", "--json"], timeout: 10) else {
+        guard let json = env.run(limactl, ["list", "--json"], 10) else {
             return [filesystemFallbackLima(home: home)]
         }
 
@@ -426,15 +444,15 @@ enum VMContainerScanner {
 
     // MARK: - OrbStack
 
-    private static func scanOrbStack(home: String) -> VMContainerGroup? {
+    private static func scanOrbStack(home: String, env: VMRuntimeProcessEnvironment) -> VMContainerGroup? {
         let orbHome = "\(home)/.orbstack"
         guard FileManager.default.fileExists(atPath: orbHome) else { return nil }
 
         var items: [VMContainerGroup.Item] = []
         var note: String? = nil
 
-        if let orbctl = DevEnvProcess.which("orbctl"),
-           let output = DevEnvProcess.run(orbctl, ["list"], timeout: 10) {
+        if let orbctl = env.locate("orbctl"),
+           let output = env.run(orbctl, ["list"], 10) {
             for line in output.split(separator: "\n").map(String.init) {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 guard !trimmed.isEmpty else { continue }
@@ -492,13 +510,13 @@ enum VMContainerScanner {
 
     // MARK: - minikube
 
-    private static func scanMinikube(home: String) -> VMContainerGroup? {
+    private static func scanMinikube(home: String, env: VMRuntimeProcessEnvironment) -> VMContainerGroup? {
         let mkHome = "\(home)/.minikube"
         guard FileManager.default.fileExists(atPath: mkHome),
-              let minikube = DevEnvProcess.which("minikube") else { return nil }
+              let minikube = env.locate("minikube") else { return nil }
 
         var items: [VMContainerGroup.Item] = []
-        if let json = DevEnvProcess.run(minikube, ["profile", "list", "-o", "json"], timeout: 15),
+        if let json = env.run(minikube, ["profile", "list", "-o", "json"], 15),
            let data = json.data(using: .utf8) {
             struct ProfileList: Decodable {
                 struct Profile: Decodable {

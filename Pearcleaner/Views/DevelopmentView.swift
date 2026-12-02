@@ -13,33 +13,6 @@ struct PathEnv: Identifiable, Hashable, Equatable {
     let paths: [String]
 }
 
-/// Sorting for the Development view. One rule applied at both levels: the
-/// environment groups in the "All" view and the path rows inside each group.
-enum DevSortOption: String, CaseIterable {
-    case name
-    case size
-    case age
-    case folder
-
-    var title: String {
-        switch self {
-        case .name: return String(localized: "Name")
-        case .size: return String(localized: "Size")
-        case .age: return String(localized: "Age")
-        case .folder: return String(localized: "Folder")
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .name: return "textformat"
-        case .size: return "number"
-        case .age: return "clock"
-        case .folder: return "folder"
-        }
-    }
-}
-
 struct EnvironmentCleanerView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var devEngine: DevEnvAnalysisEngine
@@ -126,7 +99,7 @@ struct EnvironmentCleanerView: View {
             },
             onComplete: {
                 vmScanActive = false
-                let detected = vmGroupsByTool.values.filter { !$0.isEmpty }.count
+                let detected = VMContainerPresentation.detectedToolCount(for: vmGroupsByTool)
                 if detected > 0 {
                     GlobalConsoleManager.shared.appendOutput("✓ Scanned VM and container runtimes (\(detected) tool\(detected == 1 ? "" : "s") detected)\n", source: CurrentPage.development.title)
                 }
@@ -144,13 +117,14 @@ struct EnvironmentCleanerView: View {
         ForEach(VMContainerScanner.toolKeys, id: \.self) { tool in
             if let groups = vmGroupsByTool[tool] {
                 ForEach(groups) { group in
-                    let items = filteredVMItems(group.items, search: search)
-                    if !items.isEmpty || (search.isEmpty && group.items.isEmpty && group.note != nil) {
-                        let displayGroup = items.count == group.items.count
-                            ? group
-                            : VMContainerGroup(tool: group.tool, toolIcon: group.toolIcon, backend: group.backend, items: items, note: group.note)
+                    let items = VMContainerPresentation.filteredVMItems(group.items, search: search)
+                    if let renderGroup = VMContainerPresentation.shouldRenderGroup(
+                        group: group,
+                        filteredItems: items,
+                        searchIsEmpty: search.isEmpty
+                    ) {
                         VMContainerGroupView(
-                            group: displayGroup,
+                            group: VMContainerPresentation.displayGroup(for: renderGroup, filteredItems: items),
                             sortOption: devSortOption,
                             isCollapsed: !expandedVMTools.contains(tool),
                             onToggle: { toggleVMTool(tool) },
@@ -180,14 +154,6 @@ struct EnvironmentCleanerView: View {
                     .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
             }
             .padding(.vertical, 6)
-        }
-    }
-
-    private func filteredVMItems(_ items: [VMContainerGroup.Item], search: String) -> [VMContainerGroup.Item] {
-        guard !search.isEmpty else { return items }
-        return items.filter {
-            $0.name.localizedCaseInsensitiveContains(search)
-                || $0.detail?.localizedCaseInsensitiveContains(search) ?? false
         }
     }
 
