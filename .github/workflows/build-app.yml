@@ -31,7 +31,7 @@ jobs:
             $RUNNER_TEMP/derived/SourcePackages
 
       - name: Resolve SwiftPM dependencies
-        run: xcodebuild -project Pearcleaner.xcodeproj -resolvePackageDependencies -derivedDataPath "$RUNNER_TEMP/derived"
+        run: xcodebuild -project Pearcleaner.xcodeproj -scheme "Pearcleaner Release" -resolvePackageDependencies -derivedDataPath "$RUNNER_TEMP/derived"
 
       - name: Build Release app
         env:
