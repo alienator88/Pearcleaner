@@ -351,15 +351,15 @@ struct EnvironmentCleanerView: View {
                         Spacer()
 
                         HStack(spacing: 10) {
-                            let availablePaths = selectedEnvironment.name == "All" ?
+                            let selectablePaths = selectedEnvironment.name == "All" ?
                                 analyzedEnvironments.flatMap { availablePaths(for: $0) } :
                                 availablePaths(for: selectedEnvironment)
 
-                            Button(selectedPaths.count == availablePaths.count ? "Deselect All" : "Select All") {
-                                if selectedPaths.count == availablePaths.count {
+                            Button(selectedPaths.count == selectablePaths.count ? "Deselect All" : "Select All") {
+                                if selectedPaths.count == selectablePaths.count {
                                     selectedPaths.removeAll()
                                 } else {
-                                    selectedPaths = Set(availablePaths)
+                                    selectedPaths = Set(selectablePaths)
                                 }
                             }
                             .buttonStyle(ControlGroupButtonStyle(
