@@ -71,13 +71,16 @@ class HomebrewManager: ObservableObject {
     @Published var graphLoadFailed: Bool = false
     var hasLoadedGraph: Bool = false
 
+    // Injectable for tests; production always uses the shared controller
+    var controller: HomebrewController = .shared
+
     func loadDependencyGraph(forceRefresh: Bool = false) async {
         guard forceRefresh || !hasLoadedGraph else { return }
         isLoadingGraph = true
         graphLoadFailed = false
         defer { isLoadingGraph = false }
 
-        let graph = await HomebrewController.shared.loadDependencyGraph()
+        let graph = await controller.loadDependencyGraph()
         graphLoadFailed = (graph == nil)
         dependencyGraph = graph
         hasLoadedGraph = true
@@ -148,7 +151,7 @@ class HomebrewManager: ObservableObject {
         do {
             // Fast scanner - reads local files directly (~70ms total)
             // Collect formulae with installedOnRequest from INSTALL_RECEIPT.json
-            try await HomebrewController.shared.streamInstalledPackages(cask: false) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
+            try await controller.streamInstalledPackages(cask: false) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
                 let package = InstalledPackage(
                     name: name,
                     displayName: displayName,
@@ -165,7 +168,7 @@ class HomebrewManager: ObservableObject {
             }
 
             // Collect casks (casks are always installed on request)
-            try await HomebrewController.shared.streamInstalledPackages(cask: true) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
+            try await controller.streamInstalledPackages(cask: true) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
                 let package = InstalledPackage(
                     name: name,
                     displayName: displayName,
@@ -196,7 +199,7 @@ class HomebrewManager: ObservableObject {
             Task {
                 await MainActor.run { isLoadingOutdated = true }
 
-                let packages = await HomebrewController.shared.getOutdatedPackagesHybrid(
+                let packages = await controller.getOutdatedPackagesHybrid(
                     formulae: tempFormulae,
                     casks: tempCasks
                 )
@@ -235,8 +238,8 @@ class HomebrewManager: ObservableObject {
 
         for name in packageNames {
             // Check both Cellar (formulae) and Caskroom (casks)
-            let cellarPath = "\(HomebrewController.shared.brewPrefix)/Cellar/\(name)"
-            let caskroomPath = "\(HomebrewController.shared.brewPrefix)/Caskroom/\(name)"
+            let cellarPath = "\(controller.brewPrefix)/Cellar/\(name)"
+            let caskroomPath = "\(controller.brewPrefix)/Caskroom/\(name)"
 
             if FileManager.default.fileExists(atPath: cellarPath) {
                 // Formula still installed - update its info
@@ -269,7 +272,7 @@ class HomebrewManager: ObservableObject {
             var updatedPackage: InstalledPackage?
 
             // Stream only this specific package
-            try await HomebrewController.shared.streamInstalledPackages(cask: isCask) { pkgName, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
+            try await controller.streamInstalledPackages(cask: isCask) { pkgName, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
                 if pkgName == name {
                     updatedPackage = InstalledPackage(
                         name: pkgName,
@@ -320,7 +323,7 @@ class HomebrewManager: ObservableObject {
         let packagesToCheck = allPackages.filter { packageNames.contains($0.name) }
 
         // Check outdated status using hybrid approach (only for these specific packages)
-        let updatedOutdated = await HomebrewController.shared.getOutdatedPackagesHybrid(
+        let updatedOutdated = await controller.getOutdatedPackagesHybrid(
             formulae: packagesToCheck.filter { !$0.isCask },
             casks: packagesToCheck.filter { $0.isCask }
         )

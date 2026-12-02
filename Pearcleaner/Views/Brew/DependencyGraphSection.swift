@@ -20,39 +20,15 @@ struct DependencyGraphSection: View {
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
 
+    init(onPackageSelected: @escaping (HomebrewSearchResult, Bool) -> Void, showOnlyLeaves: Bool = true) {
+        self.onPackageSelected = onPackageSelected
+        _showOnlyLeaves = State(initialValue: showOnlyLeaves)
+    }
+
     /// Packages whose subtree matches the search query, keeping the full tree context
     private var visibleRoots: [BrewGraphPackage] {
         guard let graph = brewManager.dependencyGraph else { return [] }
-        let byName = graph.packageByName
-
-        var result: [BrewGraphPackage] = []
-        for rootName in graph.roots {
-            guard let root = byName[rootName] else { continue }
-            if showOnlyLeaves && !root.isCask && !root.installedOnRequest { continue }
-
-            if searchQuery.isEmpty || subtreeMatches(root, in: byName) {
-                result.append(root)
-            }
-        }
-        return result
-    }
-
-    /// True when the package or any descendant matches the query
-    private func subtreeMatches(_ package: BrewGraphPackage, in byName: [String: BrewGraphPackage]) -> Bool {
-        if matches(package) { return true }
-        return package.dependencies.contains { depName in
-            guard let dep = byName[depName] else {
-                return depName.localizedCaseInsensitiveContains(searchQuery)
-            }
-            return subtreeMatches(dep, in: byName)
-        }
-    }
-
-    private func matches(_ package: BrewGraphPackage) -> Bool {
-        searchQuery.isEmpty ||
-        package.name.localizedCaseInsensitiveContains(searchQuery) ||
-        package.label.localizedCaseInsensitiveContains(searchQuery) ||
-        (package.description?.localizedCaseInsensitiveContains(searchQuery) ?? false)
+        return GraphEngine.visibleRoots(in: graph, query: searchQuery, showOnlyLeaves: showOnlyLeaves)
     }
 
     var body: some View {
@@ -101,7 +77,7 @@ struct DependencyGraphSection: View {
             HStack {
                 if let graph = brewManager.dependencyGraph {
                     let rootCount = visibleRoots.count
-                    let depCount = visibleDepCount(graph)
+                    let depCount = GraphEngine.visibleDepCount(graph, query: searchQuery, showOnlyLeaves: showOnlyLeaves)
                     Text("\(rootCount) root\(rootCount == 1 ? "" : "s") | \(depCount) shared dependenc\(depCount == 1 ? "y" : "ies")")
                         .font(.caption)
                         .monospacedDigit()
@@ -155,24 +131,6 @@ struct DependencyGraphSection: View {
                 await brewManager.loadDependencyGraph()
             }
         }
-    }
-
-    /// Dependency-only packages reachable from the currently visible roots
-    private func visibleDepCount(_ graph: BrewDependencyGraph) -> Int {
-        let byName = graph.packageByName
-        var seen: Set<String> = []
-        func collect(_ package: BrewGraphPackage) {
-            for depName in package.dependencies {
-                if let dep = byName[depName], !seen.contains(dep.name) {
-                    if !dep.isCask && !dep.installedOnRequest {
-                        seen.insert(dep.name)
-                    }
-                    collect(dep)
-                }
-            }
-        }
-        visibleRoots.forEach(collect)
-        return seen.count
     }
 
     private var loadingView: some View {
@@ -260,7 +218,7 @@ private struct GraphRootView: View {
             GraphNodeView(
                 package: root,
                 isRoot: true,
-                isHighlighted: root.name.localizedCaseInsensitiveContains(searchQuery) || root.label.localizedCaseInsensitiveContains(searchQuery),
+                isHighlighted: GraphEngine.isHighlighted(root, query: searchQuery),
                 colorScheme: colorScheme,
                 byName: byName,
                 onPackageSelected: onPackageSelected
@@ -328,7 +286,7 @@ private struct GraphLevelView: View {
                             GraphNodeView(
                                 package: pkg,
                                 isRoot: false,
-                                isHighlighted: searchQuery.isEmpty ? false : (pkg.name.localizedCaseInsensitiveContains(searchQuery) || pkg.label.localizedCaseInsensitiveContains(searchQuery)),
+                                isHighlighted: GraphEngine.isHighlighted(pkg, query: searchQuery),
                                 colorScheme: colorScheme,
                                 byName: byName,
                                 onPackageSelected: onPackageSelected
@@ -369,20 +327,6 @@ private struct GraphNodeView: View {
     let onPackageSelected: (HomebrewSearchResult, Bool) -> Void
 
     @State private var isHovered: Bool = false
-
-    /// Number of transitive dependencies (direct + indirect)
-    private func transitiveDepCount() -> Int {
-        var seen = Set<String>()
-        func collect(_ pkg: BrewGraphPackage) {
-            for depName in pkg.dependencies {
-                if seen.insert(depName).inserted, let dep = byName[depName] {
-                    collect(dep)
-                }
-            }
-        }
-        collect(package)
-        return seen.count
-    }
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -436,73 +380,15 @@ private struct GraphNodeView: View {
                 isHovered = hovering
             }
         }
-        .help(helpText)
+        .help(GraphEngine.helpText(for: package, in: byName))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
+        .accessibilityLabel(GraphEngine.accessibilityText(for: package))
         .accessibilityHint("Opens package details")
         .contentShape(Rectangle())
         .onTapGesture {
-            let searchResult = convertToSearchResult(package)
+            let searchResult = GraphEngine.convertToSearchResult(package)
             onPackageSelected(searchResult, package.isCask)
         }
-    }
-
-    private var helpText: String {
-        var parts = [package.name]
-        if let version = package.version { parts.append("version \(version)") }
-        if let date = package.formattedInstalledDate { parts.append("installed \(date)") }
-        parts.append(package.installedOnRequest ? "installed by hand" : "pulled in as a dependency")
-        if !package.dependencies.isEmpty {
-            parts.append("\(package.dependencies.count) direct, \(transitiveDepCount()) total dependencies")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var accessibilityText: String {
-        var parts = [package.label]
-        if let version = package.version { parts.append(version) }
-        if let date = package.formattedInstalledDate { parts.append("installed \(date)") }
-        parts.append(package.installedOnRequest ? "installed by hand" : "pulled in as a dependency")
-        return parts.joined(separator: ", ")
-    }
-
-    /// Reuse the details sidebar: build the HomebrewSearchResult the sidebar expects
-    private func convertToSearchResult(_ package: BrewGraphPackage) -> HomebrewSearchResult {
-        HomebrewSearchResult(
-            name: package.name,
-            displayName: package.displayName,
-            description: package.description,
-            homepage: nil,
-            license: nil,
-            version: package.version,
-            dependencies: nil,
-            caveats: nil,
-            tap: nil,
-            fullName: nil,
-            isDeprecated: false,
-            deprecationReason: nil,
-            deprecationDate: nil,
-            isDisabled: false,
-            disableDate: nil,
-            disableReason: nil,
-            conflictsWith: nil,
-            conflictsWithReasons: nil,
-            isBottled: nil,
-            isKegOnly: nil,
-            kegOnlyReason: nil,
-            buildDependencies: nil,
-            optionalDependencies: nil,
-            recommendedDependencies: nil,
-            usesFromMacos: nil,
-            aliases: nil,
-            versionedFormulae: nil,
-            requirements: nil,
-            caskName: nil,
-            autoUpdates: nil,
-            artifacts: nil,
-            url: nil,
-            appcast: nil
-        )
     }
 }
 

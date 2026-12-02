@@ -56,73 +56,35 @@ struct LeavesSection: View {
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
     @AppStorage("settings.general.confirmAlert") private var confirmAlert: Bool = false
 
+    init(onPackageSelected: @escaping (HomebrewSearchResult, Bool) -> Void, filter: LeavesFilter = .all, sortOption: LeavesSortOption = .name) {
+        self.onPackageSelected = onPackageSelected
+        _filter = State(initialValue: filter)
+        _sortOption = State(initialValue: sortOption)
+    }
+
     /// Leaves: formulae the user asked for by name plus every cask
     private var leafPackages: [InstalledPackage] {
-        let leafFormulae = brewManager.installedFormulae.filter { $0.installedOnRequest }
-        return leafFormulae + brewManager.installedCasks
-    }
-
-    private func matchesQuery(_ package: InstalledPackage, query: String) -> Bool {
-        guard !query.isEmpty else { return true }
-        if package.name.localizedCaseInsensitiveContains(query) { return true }
-        if let displayName = package.displayName, displayName.localizedCaseInsensitiveContains(query) { return true }
-        if let description = package.description, description.localizedCaseInsensitiveContains(query) { return true }
-        return false
-    }
-
-    private func isOutdated(_ package: InstalledPackage) -> Bool {
-        let shortName = package.name.components(separatedBy: "/").last ?? package.name
-        return brewManager.outdatedPackagesMap.keys.contains(package.name) ||
-               brewManager.outdatedPackagesMap.keys.contains(shortName)
+        LeavesEngine.leafPackages(
+            formulae: brewManager.installedFormulae,
+            casks: brewManager.installedCasks
+        )
     }
 
     private var filteredLeaves: [InstalledPackage] {
-        var packages = leafPackages
-
-        switch filter {
-        case .all:
-            break
-        case .formulae:
-            packages = packages.filter { !$0.isCask }
-        case .casks:
-            packages = packages.filter { $0.isCask }
-        case .outdated:
-            packages = packages.filter { isOutdated($0) }
-        }
-
-        if !searchQuery.isEmpty {
-            packages = packages.filter { matchesQuery($0, query: searchQuery) }
-        }
-
-        return packages
+        LeavesEngine.filter(
+            leafPackages,
+            filter: filter,
+            query: searchQuery,
+            outdatedNames: Set(brewManager.outdatedPackagesMap.keys)
+        )
     }
 
     private var sortedLeaves: [InstalledPackage] {
-        switch sortOption {
-        case .name:
-            return filteredLeaves.sorted { ($0.displayName ?? $0.name).sortKey < ($1.displayName ?? $1.name).sortKey }
-        case .date:
-            // Newest first, unknown dates last
-            return filteredLeaves.sorted { lhs, rhs in
-                switch (lhs.installedOn, rhs.installedOn) {
-                case let (l?, r?): return l > r
-                case (_?, nil): return true
-                case (nil, _?): return false
-                default: return (lhs.displayName ?? lhs.name).sortKey < (rhs.displayName ?? rhs.name).sortKey
-                }
-            }
-        case .size:
-            return filteredLeaves.sorted { ($0.sizeBytes ?? 0) > ($1.sizeBytes ?? 0) }
-        }
+        LeavesEngine.sort(filteredLeaves, by: sortOption)
     }
 
     private var resultsCountText: String {
-        let total = leafPackages.count
-        let shown = filteredLeaves.count
-        if shown == total {
-            return "\(total) package\(total == 1 ? "" : "s") installed by hand"
-        }
-        return "\(shown) of \(total)"
+        LeavesEngine.resultsCount(shown: filteredLeaves.count, total: leafPackages.count)
     }
 
     var body: some View {
@@ -253,7 +215,7 @@ struct LeavesSection: View {
                             LeavesRowView(
                                 package: package,
                                 onInfoTapped: {
-                                    let searchResult = convertToSearchResult(package)
+                                    let searchResult = LeavesEngine.convertToSearchResult(package, sortedApps: AppState.shared.sortedApps)
                                     onPackageSelected(searchResult, package.isCask)
                                 },
                                 brewManager: brewManager,
@@ -273,56 +235,6 @@ struct LeavesSection: View {
                 await brewManager.loadInstalledPackages()
             }
         }
-    }
-
-    /// Convert InstalledPackage to HomebrewSearchResult so the details sidebar can consume it
-    private func convertToSearchResult(_ package: InstalledPackage) -> HomebrewSearchResult {
-        let shortName = package.name.components(separatedBy: "/").last ?? package.name
-
-        let displayName: String? = {
-            if package.isCask {
-                if let appInfo = AppState.shared.sortedApps.first(where: { $0.cask == package.name || $0.cask == shortName }) {
-                    return appInfo.appName
-                }
-            }
-            return package.displayName
-        }()
-
-        return HomebrewSearchResult(
-            name: package.name,
-            displayName: displayName,
-            description: package.description,
-            homepage: nil,
-            license: nil,
-            version: package.version,
-            dependencies: nil,
-            caveats: nil,
-            tap: package.tap,
-            fullName: nil,
-            isDeprecated: false,
-            deprecationReason: nil,
-            deprecationDate: nil,
-            isDisabled: false,
-            disableDate: nil,
-            disableReason: nil,
-            conflictsWith: nil,
-            conflictsWithReasons: nil,
-            isBottled: nil,
-            isKegOnly: nil,
-            kegOnlyReason: nil,
-            buildDependencies: nil,
-            optionalDependencies: nil,
-            recommendedDependencies: nil,
-            usesFromMacos: nil,
-            aliases: nil,
-            versionedFormulae: nil,
-            requirements: nil,
-            caskName: nil,
-            autoUpdates: nil,
-            artifacts: nil,
-            url: nil,
-            appcast: nil
-        )
     }
 }
 
@@ -344,14 +256,11 @@ struct LeavesRowView: View {
 
     /// Package names that depend on this one, from the dependency graph when loaded
     private var dependents: [String] {
-        guard let graph = brewManager.dependencyGraph else { return [] }
-        return graph.packages.filter { $0.dependencies.contains(package.name) }.map { $0.label }
+        GraphEngine.dependents(of: package.name, in: brewManager.dependencyGraph)
     }
 
     private var isOutdated: Bool {
-        let shortName = package.name.components(separatedBy: "/").last ?? package.name
-        return brewManager.outdatedPackagesMap.keys.contains(package.name) ||
-               brewManager.outdatedPackagesMap.keys.contains(shortName)
+        LeavesEngine.isOutdated(package, outdatedNames: Set(brewManager.outdatedPackagesMap.keys))
     }
 
     private var outdatedVersions: OutdatedVersionInfo? {
@@ -368,12 +277,7 @@ struct LeavesRowView: View {
     }
 
     private var displayedName: String {
-        let shortName = package.name.components(separatedBy: "/").last ?? package.name
-        if package.isCask,
-           let app = AppState.shared.sortedApps.first(where: { $0.cask == package.name || $0.cask == shortName }) {
-            return app.appName
-        }
-        return package.displayName ?? package.name
+        LeavesEngine.displayedName(for: package, sortedApps: AppState.shared.sortedApps)
     }
 
     private func performUninstall() {
@@ -382,7 +286,7 @@ struct LeavesRowView: View {
             defer { isUninstalling = false }
 
             do {
-                try await HomebrewController.shared.uninstallPackage(name: package.name, ignoreDependencies: package.isCask ? false : true)
+                try await brewManager.controller.uninstallPackage(name: package.name, ignoreDependencies: package.isCask ? false : true)
                 await brewManager.refreshSpecificPackages([package.name])
             } catch {
                 uninstallError = error.localizedDescription

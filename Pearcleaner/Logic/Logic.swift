@@ -585,10 +585,7 @@ func reloadAppsList(
 func handleLaunchMode() {
     // Never enter CLI mode when the app process is hosting XCTest runs:
     // the runner injects XCTestConfigurationFilePath into the host environment.
-    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
-        return
-    }
-
+    guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
     var arguments = CommandLine.arguments
     // Filter out arguments that break CLI commands on startup
     arguments = arguments.filter {

@@ -240,9 +240,11 @@ class HomebrewController: ObservableObject {
     // Console enabled flag (keep for backward compatibility)
     @MainActor @Published var consoleEnabled: Bool = false
 
-    private init() {
-        // Determine paths based on architecture
-        if isOSArm() {
+    init(brewPrefix: String? = nil) {
+        if let brewPrefix = brewPrefix {
+            self.brewPath = "\(brewPrefix)/bin/brew"
+            self.brewPrefix = brewPrefix
+        } else if isOSArm() {
             self.brewPath = "/opt/homebrew/bin/brew"
             self.brewPrefix = "/opt/homebrew"
         } else {
@@ -733,24 +735,22 @@ class HomebrewController: ObservableObject {
             .filter { packages[$0]?.installedOnRequest == true }
             .sorted { $0.sortKey < $1.sortKey }
 
-        do {
-            try await streamInstalledPackages(cask: true) { name, displayName, _, version, _, _, _, installedOn, _ in
-                guard let version = version.isEmpty ? nil : version else { return }
-                packages[name] = BrewGraphPackage(
-                    name: name,
-                    displayName: displayName,
-                    description: nil,
-                    version: version,
-                    isPinned: false,
-                    isCask: true,
-                    installedOn: installedOn,
-                    installedOnRequest: true,
-                    dependencies: []
-                )
-                roots.append(name)
-            }
-        } catch {
-            logger.log(.homebrew, "⚠️ Failed to scan casks for graph: \(error)")
+        // streamInstalledPackages logs its own failures and never throws here;
+        // try? just satisfies the throwing signature
+        try? await streamInstalledPackages(cask: true) { name, displayName, _, version, _, _, _, installedOn, _ in
+            guard let version = version.isEmpty ? nil : version else { return }
+            packages[name] = BrewGraphPackage(
+                name: name,
+                displayName: displayName,
+                description: nil,
+                version: version,
+                isPinned: false,
+                isCask: true,
+                installedOn: installedOn,
+                installedOnRequest: true,
+                dependencies: []
+            )
+            roots.append(name)
         }
 
         return BrewDependencyGraph(packages: Array(packages.values), roots: roots)

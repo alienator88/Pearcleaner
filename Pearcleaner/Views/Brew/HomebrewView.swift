@@ -47,6 +47,10 @@ struct HomebrewView: View {
     @State private var selectedPackageIsCask: Bool = false
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
 
+    init(selectedSection: HomebrewViewSection = .browse) {
+        _selectedSection = State(initialValue: selectedSection)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if !HomebrewController.shared.isInstalled {

@@ -8,7 +8,12 @@
 import Foundation
 
 class HomebrewUpdateChecker {
-    static func checkForUpdates(apps: [AppInfo], includeFormulae: Bool, showAutoUpdatesInHomebrew: Bool = true) async -> [UpdateableApp] {
+    static func checkForUpdates(
+        apps: [AppInfo],
+        includeFormulae: Bool,
+        showAutoUpdatesInHomebrew: Bool = true,
+        controller: HomebrewController = .shared
+    ) async -> [UpdateableApp] {
         await GlobalConsoleManager.shared.appendOutput("Checking for Homebrew updates...\n", source: CurrentPage.updater.title)
 
         // Filter apps that have a cask identifier
@@ -32,7 +37,7 @@ class HomebrewUpdateChecker {
         var installedFormulae: [InstalledPackage] = []
 
         // Scan casks (always needed)
-        try? await HomebrewController.shared.streamInstalledPackages(cask: true) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
+        try? await controller.streamInstalledPackages(cask: true) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
             // Check for cancellation during streaming
             if Task.isCancelled {
                 return
@@ -58,7 +63,7 @@ class HomebrewUpdateChecker {
 
         // Scan formulae only if enabled
         if includeFormulae {
-            try? await HomebrewController.shared.streamInstalledPackages(cask: false) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
+            try? await controller.streamInstalledPackages(cask: false) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
                 // Check for cancellation during streaming
                 if Task.isCancelled {
                     return
@@ -86,7 +91,7 @@ class HomebrewUpdateChecker {
         }
         await GlobalConsoleManager.shared.appendOutput(")...\n", source: CurrentPage.updater.title)
 
-        let outdatedPackages = await HomebrewController.shared.getOutdatedPackagesHybrid(
+        let outdatedPackages = await controller.getOutdatedPackagesHybrid(
             formulae: installedFormulae,
             casks: installedCasks
         )
@@ -201,7 +206,7 @@ class HomebrewUpdateChecker {
                 // Create a minimal AppInfo for the formula (CLI tool)
                 let formulaAppInfo = AppInfo(
                     id: UUID(),
-                    path: URL(fileURLWithPath: "\(HomebrewController.shared.brewPrefix)/bin/\(outdatedPkg.name)"), // Placeholder path
+                    path: URL(fileURLWithPath: "\(controller.brewPrefix)/bin/\(outdatedPkg.name)"), // Placeholder path
                     bundleIdentifier: "com.homebrew.formula.\(outdatedPkg.name)",
                     appName: outdatedPkg.name,
                     appVersion: outdatedPkg.installedVersion,

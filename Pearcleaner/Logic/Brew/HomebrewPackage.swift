@@ -213,7 +213,7 @@ struct OutdatedVersionInfo: Equatable, Hashable {
 /// Formula dependency graph: nodes are installed packages, edges point from a
 /// formula to each runtime dependency it was installed with.
 struct BrewGraphPackage: Identifiable, Equatable, Hashable {
-    let id = UUID()
+    let id: UUID
     let name: String
     let displayName: String?
     let description: String?
@@ -223,6 +223,29 @@ struct BrewGraphPackage: Identifiable, Equatable, Hashable {
     let installedOn: Date?
     let installedOnRequest: Bool
     let dependencies: [String]
+
+    init(
+        name: String,
+        displayName: String?,
+        description: String?,
+        version: String?,
+        isPinned: Bool,
+        isCask: Bool,
+        installedOn: Date?,
+        installedOnRequest: Bool,
+        dependencies: [String]
+    ) {
+        self.id = UUID()
+        self.name = name
+        self.displayName = displayName
+        self.description = description
+        self.version = version
+        self.isPinned = isPinned
+        self.isCask = isCask
+        self.installedOn = installedOn
+        self.installedOnRequest = installedOnRequest
+        self.dependencies = dependencies
+    }
 
     var label: String { displayName ?? name }
 

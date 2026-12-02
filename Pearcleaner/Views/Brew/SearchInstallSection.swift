@@ -525,13 +525,12 @@ struct SearchResultRowView: View {
     }
 
     private func getPackageInstalledDate() -> String? {
-        let shortName = result.name.components(separatedBy: "/").last ?? result.name
-
-        if isCask {
-            return brewManager.installedCasks.first(where: { $0.name == result.name || $0.name == shortName })?.formattedInstalledDate
-        } else {
-            return brewManager.installedFormulae.first(where: { $0.name == result.name || $0.name == shortName })?.formattedInstalledDate
-        }
+        BrowseEngine.packageInstalledDate(
+            name: result.name,
+            isCask: isCask,
+            formulae: brewManager.installedFormulae,
+            casks: brewManager.installedCasks
+        )
     }
 
     private func getPackageSize() -> String? {
@@ -2745,18 +2744,11 @@ struct InstalledCategoryView: View {
             }
         case .date:
             // Newest install first, unknown dates sink to the bottom
-            return packages.sorted { pkg1, pkg2 in
-                let date1 = brewManager.installedFormulae.first(where: { $0.name == pkg1.name })?.installedOn ??
-                            brewManager.installedCasks.first(where: { $0.name == pkg1.name })?.installedOn
-                let date2 = brewManager.installedFormulae.first(where: { $0.name == pkg2.name })?.installedOn ??
-                            brewManager.installedCasks.first(where: { $0.name == pkg2.name })?.installedOn
-                switch (date1, date2) {
-                case let (d1?, d2?): return d1 > d2
-                case (_?, nil): return true
-                case (nil, _?): return false
-                default: return (pkg1.displayName ?? pkg1.name).sortKey < (pkg2.displayName ?? pkg2.name).sortKey
-                }
-            }
+            return BrowseEngine.sortByInstallDate(
+                packages,
+                formulae: brewManager.installedFormulae,
+                casks: brewManager.installedCasks
+            )
         }
     }
 
