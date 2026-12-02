@@ -16,11 +16,13 @@ enum HomebrewSearchType: String, CaseIterable {
 enum BrewPackageSortOption: String, CaseIterable {
     case name = "Name"
     case size = "Size"
+    case date = "Install Date"
 
     var systemImage: String {
         switch self {
         case .name: return "list.bullet"
         case .size: return "arrow.up.arrow.down"
+        case .date: return "calendar"
         }
     }
 }
@@ -522,6 +524,16 @@ struct SearchResultRowView: View {
         return result.displayName ?? result.name
     }
 
+    private func getPackageInstalledDate() -> String? {
+        let shortName = result.name.components(separatedBy: "/").last ?? result.name
+
+        if isCask {
+            return brewManager.installedCasks.first(where: { $0.name == result.name || $0.name == shortName })?.formattedInstalledDate
+        } else {
+            return brewManager.installedFormulae.first(where: { $0.name == result.name || $0.name == shortName })?.formattedInstalledDate
+        }
+    }
+
     private func getPackageSize() -> String? {
         let shortName = result.name.components(separatedBy: "/").last ?? result.name
 
@@ -760,19 +772,28 @@ struct SearchResultRowView: View {
 
             Spacer()
 
-            // Package size (for installed packages)
+            // Install date and size (for installed packages)
             if isAlreadyInstalled {
-                if let size = getPackageSize() {
-                    Text(size)
-                        .font(.caption)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                } else {
-                    Text("Calculating...")
-                        .font(.caption)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                        .task(id: result.name) {
-                            await calculateSize()
-                        }
+                VStack(alignment: .trailing, spacing: 2) {
+                    if let installedDate = getPackageInstalledDate() {
+                        Label(installedDate, systemImage: "calendar")
+                            .font(.caption)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                            .help("Installed on \(installedDate)")
+                    }
+
+                    if let size = getPackageSize() {
+                        Text(size)
+                            .font(.caption)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    } else {
+                        Text("Calculating...")
+                            .font(.caption)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                            .task(id: result.name) {
+                                await calculateSize()
+                            }
+                    }
                 }
             }
 
@@ -2721,6 +2742,20 @@ struct InstalledCategoryView: View {
                 let size2 = brewManager.installedFormulae.first(where: { $0.name == pkg2.name })?.sizeBytes ??
                            brewManager.installedCasks.first(where: { $0.name == pkg2.name })?.sizeBytes ?? 0
                 return size1 > size2
+            }
+        case .date:
+            // Newest install first, unknown dates sink to the bottom
+            return packages.sorted { pkg1, pkg2 in
+                let date1 = brewManager.installedFormulae.first(where: { $0.name == pkg1.name })?.installedOn ??
+                            brewManager.installedCasks.first(where: { $0.name == pkg1.name })?.installedOn
+                let date2 = brewManager.installedFormulae.first(where: { $0.name == pkg2.name })?.installedOn ??
+                            brewManager.installedCasks.first(where: { $0.name == pkg2.name })?.installedOn
+                switch (date1, date2) {
+                case let (d1?, d2?): return d1 > d2
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: return (pkg1.displayName ?? pkg1.name).sortKey < (pkg2.displayName ?? pkg2.name).sortKey
+                }
             }
         }
     }

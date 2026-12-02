@@ -10,6 +10,8 @@ import AlinFoundation
 
 enum HomebrewViewSection: String, CaseIterable {
     case browse = "Browse"
+    case leaves = "Leaves"
+    case graph = "Graph"
     case taps = "Taps"
     case autoUpdate = "Auto Update"
     case maintenance = "Maintenance"
@@ -18,8 +20,12 @@ enum HomebrewViewSection: String, CaseIterable {
         switch self {
         case .browse:
             return "magnifyingglass"
-        case .taps:
+        case .leaves:
+            return "leaf"
+        case .graph:
             return "point.3.filled.connected.trianglepath.dotted"
+        case .taps:
+            return "spigot"
         case .autoUpdate:
             return "clock.arrow.2.circlepath"
         case .maintenance:
@@ -113,6 +119,26 @@ struct HomebrewView: View {
                                         }
                                     }
                                 )
+                            case .leaves:
+                                LeavesSection(
+                                    onPackageSelected: { package, isCask in
+                                        selectedPackage = package
+                                        selectedPackageIsCask = isCask
+                                        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                                            drawerOpen = true
+                                        }
+                                    }
+                                )
+                            case .graph:
+                                DependencyGraphSection(
+                                    onPackageSelected: { package, isCask in
+                                        selectedPackage = package
+                                        selectedPackageIsCask = isCask
+                                        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                                            drawerOpen = true
+                                        }
+                                    }
+                                )
                             case .taps:
                                 TapManagementSection()
                             case .autoUpdate:
@@ -177,6 +203,10 @@ struct HomebrewView: View {
                 case .browse:
                     await brewManager.loadInstalledPackages()
                     await brewManager.loadAvailablePackages(appState: appState, forceRefresh: true)
+                case .leaves:
+                    await brewManager.loadInstalledPackages()
+                case .graph:
+                    await brewManager.loadDependencyGraph(forceRefresh: true)
                 case .taps:
                     await brewManager.loadTaps()
                 case .autoUpdate:
@@ -236,6 +266,10 @@ struct HomebrewView: View {
                                 await MainActor.run {
                                     brewManager.updateInstalledCategories()
                                 }
+                            case .leaves:
+                                await brewManager.loadInstalledPackages()
+                            case .graph:
+                                await brewManager.loadDependencyGraph(forceRefresh: true)
                             case .taps:
                                 await brewManager.loadTaps()
                             case .autoUpdate:

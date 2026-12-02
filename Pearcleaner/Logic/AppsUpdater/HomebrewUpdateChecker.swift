@@ -32,7 +32,7 @@ class HomebrewUpdateChecker {
         var installedFormulae: [InstalledPackage] = []
 
         // Scan casks (always needed)
-        try? await HomebrewController.shared.streamInstalledPackages(cask: true) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOnRequest in
+        try? await HomebrewController.shared.streamInstalledPackages(cask: true) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
             // Check for cancellation during streaming
             if Task.isCancelled {
                 return
@@ -46,7 +46,8 @@ class HomebrewUpdateChecker {
                 isPinned: isPinned,
                 tap: tap,
                 tapRbPath: tapRbPath,
-                installedOnRequest: installedOnRequest  // Always true for casks
+                installedOnRequest: installedOnRequest,  // Always true for casks
+                installedOn: installedOn
             ))
         }
 
@@ -57,7 +58,7 @@ class HomebrewUpdateChecker {
 
         // Scan formulae only if enabled
         if includeFormulae {
-            try? await HomebrewController.shared.streamInstalledPackages(cask: false) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOnRequest in
+            try? await HomebrewController.shared.streamInstalledPackages(cask: false) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
                 // Check for cancellation during streaming
                 if Task.isCancelled {
                     return
@@ -71,7 +72,8 @@ class HomebrewUpdateChecker {
                     isPinned: isPinned,
                     tap: tap,
                     tapRbPath: tapRbPath,
-                    installedOnRequest: installedOnRequest
+                    installedOnRequest: installedOnRequest,
+                    installedOn: installedOn
                 ))
             }
         }

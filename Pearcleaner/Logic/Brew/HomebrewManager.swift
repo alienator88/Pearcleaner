@@ -65,6 +65,24 @@ class HomebrewManager: ObservableObject {
     var hasLoadedAvailablePackages: Bool = false
     @Published var isLoadingAvailablePackages: Bool = false
 
+    // Dependency graph (Graph tab)
+    @Published var dependencyGraph: BrewDependencyGraph?
+    @Published var isLoadingGraph: Bool = false
+    @Published var graphLoadFailed: Bool = false
+    var hasLoadedGraph: Bool = false
+
+    func loadDependencyGraph(forceRefresh: Bool = false) async {
+        guard forceRefresh || !hasLoadedGraph else { return }
+        isLoadingGraph = true
+        graphLoadFailed = false
+        defer { isLoadingGraph = false }
+
+        let graph = await HomebrewController.shared.loadDependencyGraph()
+        graphLoadFailed = (graph == nil)
+        dependencyGraph = graph
+        hasLoadedGraph = true
+    }
+
     // Maintenance tab refresh trigger
     @Published var maintenanceRefreshTrigger: Bool = false
 
@@ -130,7 +148,7 @@ class HomebrewManager: ObservableObject {
         do {
             // Fast scanner - reads local files directly (~70ms total)
             // Collect formulae with installedOnRequest from INSTALL_RECEIPT.json
-            try await HomebrewController.shared.streamInstalledPackages(cask: false) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOnRequest in
+            try await HomebrewController.shared.streamInstalledPackages(cask: false) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
                 let package = InstalledPackage(
                     name: name,
                     displayName: displayName,
@@ -140,13 +158,14 @@ class HomebrewManager: ObservableObject {
                     isPinned: isPinned,
                     tap: tap,
                     tapRbPath: tapRbPath,
-                    installedOnRequest: installedOnRequest
+                    installedOnRequest: installedOnRequest,
+                    installedOn: installedOn
                 )
                 tempFormulae.append(package)
             }
 
             // Collect casks (casks are always installed on request)
-            try await HomebrewController.shared.streamInstalledPackages(cask: true) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOnRequest in
+            try await HomebrewController.shared.streamInstalledPackages(cask: true) { name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
                 let package = InstalledPackage(
                     name: name,
                     displayName: displayName,
@@ -156,7 +175,8 @@ class HomebrewManager: ObservableObject {
                     isPinned: isPinned,
                     tap: tap,
                     tapRbPath: tapRbPath,
-                    installedOnRequest: installedOnRequest  // Always true for casks
+                    installedOnRequest: installedOnRequest,  // Always true for casks
+                    installedOn: installedOn
                 )
                 tempCasks.append(package)
             }
@@ -249,7 +269,7 @@ class HomebrewManager: ObservableObject {
             var updatedPackage: InstalledPackage?
 
             // Stream only this specific package
-            try await HomebrewController.shared.streamInstalledPackages(cask: isCask) { pkgName, displayName, desc, version, isPinned, tap, tapRbPath, installedOnRequest in
+            try await HomebrewController.shared.streamInstalledPackages(cask: isCask) { pkgName, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest in
                 if pkgName == name {
                     updatedPackage = InstalledPackage(
                         name: pkgName,
@@ -260,7 +280,8 @@ class HomebrewManager: ObservableObject {
                         isPinned: isPinned,
                         tap: tap,
                         tapRbPath: tapRbPath,
-                        installedOnRequest: installedOnRequest
+                        installedOnRequest: installedOnRequest,
+                        installedOn: installedOn
                     )
                 }
             }
