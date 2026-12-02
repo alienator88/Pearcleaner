@@ -4,34 +4,13 @@
 //
 //  Lists VM and container runtime disk artifacts with real item names and
 //  sizes: docker images/containers/volumes, colima and lima VMs, OrbStack
-//  machines, UTM bundles, minikube profiles. Read-only; cleanup is offered
-//  through each tool's own CLI after confirmation in the UI.
+//  machines, UTM bundles, minikube profiles. Each tool is scanned in
+//  parallel and reported as soon as it returns, so a slow daemon delays
+//  only its own section. Read-only; cleanup is offered through each tool's
+//  own CLI after confirmation in the UI.
 //
 
 import Foundation
-
-/// Sorting for the VM and container rows.
-enum VMSortOption: String, CaseIterable {
-    case size
-    case name
-    case status
-
-    var title: String {
-        switch self {
-        case .size: return String(localized: "Size")
-        case .name: return String(localized: "Name")
-        case .status: return String(localized: "Status")
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .size: return "number"
-        case .name: return "textformat"
-        case .status: return "power"
-        }
-    }
-}
 
 struct VMContainerGroup: Identifiable {
     enum Section: String, CaseIterable, Identifiable {
@@ -42,16 +21,29 @@ struct VMContainerGroup: Identifiable {
         case machines = "VMs"
 
         var id: String { rawValue }
-
-        var title: String { rawValue }
     }
 
-    let id = UUID()
+    let id: UUID
     let tool: String
     let toolIcon: String
     let backend: String
     let items: [Item]
     let note: String?
+
+    init(
+        tool: String,
+        toolIcon: String,
+        backend: String,
+        items: [Item],
+        note: String?
+    ) {
+        self.id = UUID()
+        self.tool = tool
+        self.toolIcon = toolIcon
+        self.backend = backend
+        self.items = items
+        self.note = note
+    }
 
     struct Item: Identifiable {
         enum Safety {
@@ -59,7 +51,7 @@ struct VMContainerGroup: Identifiable {
             case destructive    // user data inside, irreversible
         }
 
-        let id = UUID()
+        let id: UUID
         let kind: Section
         let name: String
         let detail: String?
@@ -71,6 +63,33 @@ struct VMContainerGroup: Identifiable {
         let deleteCommand: [String]?     // CLI path + args, nil = not supported
         let stopCommand: [String]?        // CLI to stop a running item, nil = not supported
         let hostPath: String?            // on-disk artifact backing this item
+
+        init(
+            kind: Section,
+            name: String,
+            detail: String?,
+            sizeBytes: Int64,
+            provisionedBytes: Int64?,
+            isRunning: Bool,
+            safety: Safety,
+            tool: String,
+            deleteCommand: [String]?,
+            stopCommand: [String]?,
+            hostPath: String?
+        ) {
+            self.id = UUID()
+            self.kind = kind
+            self.name = name
+            self.detail = detail
+            self.sizeBytes = sizeBytes
+            self.provisionedBytes = provisionedBytes
+            self.isRunning = isRunning
+            self.safety = safety
+            self.tool = tool
+            self.deleteCommand = deleteCommand
+            self.stopCommand = stopCommand
+            self.hostPath = hostPath
+        }
 
         var badge: String {
             switch kind {
@@ -84,28 +103,72 @@ struct VMContainerGroup: Identifiable {
     }
 }
 
-struct VMContainerInventory {
-    let groups: [VMContainerGroup]
+/// Process and home-directory boundary the scanners run against. Production
+/// uses real CLIs; tests inject scripted responses so every scanner branch
+/// runs deterministically without the tools being installed.
+struct VMRuntimeProcessEnvironment {
+    let home: () -> String
+    let locate: (String) -> String?
+    let run: (_ path: String, _ arguments: [String], _ timeout: TimeInterval) -> String?
+    let fileExists: (String) -> Bool
 
-    var totalBytes: Int64 {
-        groups.flatMap { $0.items }.filter { $0.kind != .buildCache }.reduce(0) { $0 + $1.sizeBytes }
-    }
+    /// The real machine: brew and app-bundle CLIs, the user's home directory.
+    static let live = VMRuntimeProcessEnvironment(
+        home: { NSHomeDirectory() },
+        locate: { DevEnvProcess.which($0) },
+        run: { DevEnvProcess.run($0, $1, timeout: $2) },
+        fileExists: { FileManager.default.fileExists(atPath: $0) }
+    )
 }
 
 enum VMContainerScanner {
-    static func scan() -> VMContainerInventory {
-        var groups: [VMContainerGroup] = []
-        let home = NSHomeDirectory()
+    /// Tool keys the scanner reports; groups arrive keyed by these.
+    static let toolKeys = ["Docker", "Docker Desktop", "Colima", "Lima", "OrbStack", "UTM", "minikube"]
 
-        groups.append(contentsOf: scanDocker(home: home))
-        if let group = scanDockerDesktop(home: home) { groups.append(group) }
-        groups.append(contentsOf: scanColima(home: home))
-        groups.append(contentsOf: scanLima(home: home))
-        if let group = scanOrbStack(home: home) { groups.append(group) }
-        if let group = scanUTM(home: home) { groups.append(group) }
-        if let group = scanMinikube(home: home) { groups.append(group) }
+    /// Dispatches one tool's scan. UTM is filesystem-only: no CLI lookup,
+    /// bundles under the app container.
+    static func runScan(
+        tool: String,
+        home: String,
+        env: VMRuntimeProcessEnvironment
+    ) -> [VMContainerGroup] {
+        switch tool {
+        case "Docker": return scanDocker(home: home, env: env)
+        case "Docker Desktop": return scanDockerDesktop(home: home, env: env).map { [$0] } ?? []
+        case "Colima": return scanColima(home: home, env: env)
+        case "Lima": return scanLima(home: home, env: env)
+        case "OrbStack": return scanOrbStack(home: home, env: env).map { [$0] } ?? []
+        case "UTM": return scanUTM(home: home).map { [$0] } ?? []
+        case "minikube": return scanMinikube(home: home, env: env).map { [$0] } ?? []
+        default: return []
+        }
+    }
 
-        return VMContainerInventory(groups: groups)
+    /// Scans every runtime in parallel and reports each tool's groups as
+    /// they arrive, so a slow daemon delays only its own section.
+    static func scanStreaming(
+        onResult: @escaping (String, [VMContainerGroup]) -> Void,
+        onComplete: @escaping () -> Void,
+        environment: VMRuntimeProcessEnvironment = .live
+    ) {
+        let home = environment.home()
+        let workQueue = DispatchQueue.global(qos: .userInitiated)
+        let scanGroup = DispatchGroup()
+
+        for tool in toolKeys {
+            scanGroup.enter()
+            workQueue.async {
+                let groups = runScan(tool: tool, home: home, env: environment)
+                // Enqueued before leave, so main's FIFO order runs every
+                // onResult before onComplete.
+                DispatchQueue.main.async { onResult(tool, groups) }
+                scanGroup.leave()
+            }
+        }
+
+        scanGroup.notify(queue: .main) {
+            onComplete()
+        }
     }
 
     // MARK: - Docker (works against any backend: desktop, colima, orbstack, rancher)
@@ -136,20 +199,20 @@ enum VMContainerScanner {
         let BuildCache: [BuildCacheEntry]?
     }
 
-    private static func scanDocker(home: String) -> [VMContainerGroup] {
-        guard let docker = DevEnvProcess.which("docker") else { return [] }
+    private static func scanDocker(home: String, env: VMRuntimeProcessEnvironment) -> [VMContainerGroup] {
+        guard let docker = env.locate("docker") else { return [] }
 
         // Identify the backend from the active context so the header is honest
         // (a bare docker CLI usually fronts colima or orbstack, not Docker Desktop).
         var backend = "Docker"
-        if let contextOut = DevEnvProcess.run(docker, ["context", "show"], timeout: 5) {
+        if let contextOut = env.run(docker, ["context", "show"], 5) {
             let ctx = contextOut.trimmingCharacters(in: .whitespacesAndNewlines)
             if ctx.contains("colima") { backend = "colima" }
             else if ctx.contains("orbstack") { backend = "OrbStack" }
             else if ctx.contains("rancher") { backend = "Rancher Desktop" }
         }
 
-        guard let json = DevEnvProcess.run(docker, ["system", "df", "-v", "--format", "json"], timeout: 15),
+        guard let json = env.run(docker, ["system", "df", "-v", "--format", "json"], 15),
               let data = json.data(using: .utf8),
               let decoded = try? JSONDecoder().decode(DockerDfJSON.self, from: data) else {
             return [VMContainerGroup(tool: "Docker", toolIcon: "cube.transparent", backend: backend, items: [], note: "daemon not running or not installed")]
@@ -160,7 +223,7 @@ enum VMContainerScanner {
         // `system df` does not report container state; `docker ps` lists only
         // running containers, so a hit means the container is up.
         var runningContainers: Set<String> = []
-        if let psOut = DevEnvProcess.run(docker, ["ps", "--format", "{{.Names}}"], timeout: 10) {
+        if let psOut = env.run(docker, ["ps", "--format", "{{.Names}}"], 10) {
             runningContainers = Set(psOut.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) })
         }
 
@@ -241,7 +304,7 @@ enum VMContainerScanner {
 
     // MARK: - Docker Desktop (the .app VM disk; images live inside it)
 
-    private static func scanDockerDesktop(home: String) -> VMContainerGroup? {
+    private static func scanDockerDesktop(home: String, env: VMRuntimeProcessEnvironment) -> VMContainerGroup? {
         // Only meaningful when the app is actually installed; without it the
         // sparse bundle below is leftover data, which still shows for cleanup.
         let appPath = "/Applications/Docker.app"
@@ -249,7 +312,7 @@ enum VMContainerScanner {
         let diskPath = "\(dataDir)/Docker.raw"
         guard FileManager.default.fileExists(atPath: diskPath) else { return nil }
 
-        let running = DevEnvProcess.run("/usr/bin/pgrep", ["-x", "Docker Desktop"], timeout: 5) != nil
+        let running = env.run("/usr/bin/pgrep", ["-x", "Docker Desktop"], 5) != nil
             || FileManager.default.fileExists(atPath: "\(dataDir)/Docker.raw.sqsh")
 
         // Quitting the app is the only stop command; Docker.raw must not be
@@ -259,7 +322,7 @@ enum VMContainerScanner {
         return VMContainerGroup(
             tool: "Docker Desktop",
             toolIcon: "cube.transparent",
-            backend: FileManager.default.fileExists(atPath: appPath) ? "Docker.app VM" : "Docker.app removed, disk left behind",
+            backend: env.fileExists(appPath) ? "Docker.app VM" : "Docker.app removed, disk left behind",
             items: [VMContainerGroup.Item(
                 kind: .machines,
                 name: "Docker.raw",
@@ -288,12 +351,12 @@ enum VMContainerScanner {
         let memory: Int?
     }
 
-    private static func scanColima(home: String) -> [VMContainerGroup] {
+    private static func scanColima(home: String, env: VMRuntimeProcessEnvironment) -> [VMContainerGroup] {
         let colimaHome = "\(home)/.colima"
         guard FileManager.default.fileExists(atPath: colimaHome),
-              let colima = DevEnvProcess.which("colima") else { return [] }
+              let colima = env.locate("colima") else { return [] }
 
-        guard let json = DevEnvProcess.run(colima, ["list", "--json"], timeout: 10) else {
+        guard let json = env.run(colima, ["list", "--json"], 10) else {
             return [filesystemFallbackColima(home: home, tool: "Colima", cliPath: colima)]
         }
 
@@ -370,12 +433,12 @@ enum VMContainerScanner {
         let disk: Int?
     }
 
-    private static func scanLima(home: String) -> [VMContainerGroup] {
+    private static func scanLima(home: String, env: VMRuntimeProcessEnvironment) -> [VMContainerGroup] {
         let limaHome = "\(home)/.lima"
         guard FileManager.default.fileExists(atPath: limaHome),
-              let limactl = DevEnvProcess.which("limactl") else { return [] }
+              let limactl = env.locate("limactl") else { return [] }
 
-        guard let json = DevEnvProcess.run(limactl, ["list", "--json"], timeout: 10) else {
+        guard let json = env.run(limactl, ["list", "--json"], 10) else {
             return [filesystemFallbackLima(home: home)]
         }
 
@@ -431,15 +494,15 @@ enum VMContainerScanner {
 
     // MARK: - OrbStack
 
-    private static func scanOrbStack(home: String) -> VMContainerGroup? {
+    private static func scanOrbStack(home: String, env: VMRuntimeProcessEnvironment) -> VMContainerGroup? {
         let orbHome = "\(home)/.orbstack"
         guard FileManager.default.fileExists(atPath: orbHome) else { return nil }
 
         var items: [VMContainerGroup.Item] = []
         var note: String? = nil
 
-        if let orbctl = DevEnvProcess.which("orbctl"),
-           let output = DevEnvProcess.run(orbctl, ["list"], timeout: 10) {
+        if let orbctl = env.locate("orbctl"),
+           let output = env.run(orbctl, ["list"], 10) {
             for line in output.split(separator: "\n").map(String.init) {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 guard !trimmed.isEmpty else { continue }
@@ -497,13 +560,13 @@ enum VMContainerScanner {
 
     // MARK: - minikube
 
-    private static func scanMinikube(home: String) -> VMContainerGroup? {
+    private static func scanMinikube(home: String, env: VMRuntimeProcessEnvironment) -> VMContainerGroup? {
         let mkHome = "\(home)/.minikube"
         guard FileManager.default.fileExists(atPath: mkHome),
-              let minikube = DevEnvProcess.which("minikube") else { return nil }
+              let minikube = env.locate("minikube") else { return nil }
 
         var items: [VMContainerGroup.Item] = []
-        if let json = DevEnvProcess.run(minikube, ["profile", "list", "-o", "json"], timeout: 15),
+        if let json = env.run(minikube, ["profile", "list", "-o", "json"], 15),
            let data = json.data(using: .utf8) {
             struct ProfileList: Decodable {
                 struct Profile: Decodable {
@@ -567,33 +630,33 @@ enum VMContainerScanner {
 
     /// On-disk bytes for sparse files (VM disks): logical size vastly overstates
     /// real usage, st_blocks*512 counts allocated blocks instead.
-    private static func sparseFileSize(at path: String) -> Int64 {
+    static func sparseFileSize(at path: String) -> Int64 {
         var st = stat()
         guard stat(path, &st) == 0 else { return 0 }
         let physical = Int64(st.st_blocks) * 512
         return physical > 0 ? physical : fileSize(at: path)
     }
 
-    private static func fileSize(at path: String) -> Int64 {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
-              let size = attributes[.size] as? NSNumber else { return 0 }
-        return size.int64Value
+    static func fileSize(at path: String) -> Int64 {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return 0 }
+        return Int64(st.st_size)
     }
 
     static func directorySize(at path: String) -> Int64 {
         let url = URL(fileURLWithPath: path)
-        guard let enumerator = FileManager.default.enumerator(
+        var total: Int64 = 0
+        if let enumerator = FileManager.default.enumerator(
             at: url,
             includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey],
             options: [.skipsHiddenFiles]
-        ) else { return 0 }
-
-        var total: Int64 = 0
-        for case let fileURL as URL in enumerator {
-            guard let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey]),
-                  values.isDirectory != true,
-                  let fileSize = values.fileSize else { continue }
-            total += Int64(fileSize)
+        ) {
+            for case let fileURL as URL in enumerator {
+                guard let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey]),
+                      values.isDirectory != true,
+                      let fileSize = values.fileSize else { continue }
+                total += Int64(fileSize)
+            }
         }
         return total
     }

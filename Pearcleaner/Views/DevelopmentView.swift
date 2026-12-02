@@ -13,33 +13,6 @@ struct PathEnv: Identifiable, Hashable, Equatable {
     let paths: [String]
 }
 
-/// Sorting for the Development view. One rule applied at both levels: the
-/// environment groups in the "All" view and the path rows inside each group.
-enum DevSortOption: String, CaseIterable {
-    case name
-    case size
-    case age
-    case folder
-
-    var title: String {
-        switch self {
-        case .name: return String(localized: "Name")
-        case .size: return String(localized: "Size")
-        case .age: return String(localized: "Age")
-        case .folder: return String(localized: "Folder")
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .name: return "textformat"
-        case .size: return "number"
-        case .age: return "clock"
-        case .folder: return "folder"
-        }
-    }
-}
-
 struct EnvironmentCleanerView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var devEngine: DevEnvAnalysisEngine
@@ -51,6 +24,9 @@ struct EnvironmentCleanerView: View {
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
     @AppStorage("settings.development.sortOption") private var devSortOption: DevSortOption = .name
+    @State private var vmGroupsByTool: [String: [VMContainerGroup]] = [:]
+    @State private var expandedVMTools: Set<String> = []
+    @State private var vmScanActive = false
 
     // MARK: - Data from the engine
 
@@ -111,6 +87,82 @@ struct EnvironmentCleanerView: View {
     /// Paths of one environment as the selection toolbar and env menu see them.
     private func availablePaths(for environment: DevEnvironmentAnalysis) -> [String] {
         filteredEntries(environment.entries).map(\.rawPath)
+    }
+
+
+    private func refreshVMScan() {
+        guard !vmScanActive else { return }
+        vmScanActive = true
+        VMContainerScanner.scanStreaming(
+            onResult: { tool, groups in
+                vmGroupsByTool[tool] = groups
+            },
+            onComplete: {
+                vmScanActive = false
+                let detected = VMContainerPresentation.detectedToolCount(for: vmGroupsByTool)
+                if detected > 0 {
+                    GlobalConsoleManager.shared.appendOutput("✓ Scanned VM and container runtimes (\(detected) tool\(detected == 1 ? "" : "s") detected)\n", source: CurrentPage.development.title)
+                }
+            }
+        )
+    }
+
+    /// VM and container sections in the shared list. Each tool gets its own
+    /// collapsible GroupBox; tools that have not reported yet show a loading
+    /// header while the scan runs.
+    @ViewBuilder
+    private func vmRuntimeSections() -> some View {
+        let search = searchText.trimmingCharacters(in: .whitespaces)
+
+        ForEach(VMContainerScanner.toolKeys, id: \.self) { tool in
+            if let groups = vmGroupsByTool[tool] {
+                ForEach(groups) { group in
+                    let items = VMContainerPresentation.filteredVMItems(group.items, search: search)
+                    if let renderGroup = VMContainerPresentation.shouldRenderGroup(
+                        group: group,
+                        filteredItems: items,
+                        searchIsEmpty: search.isEmpty
+                    ) {
+                        VMContainerGroupView(
+                            group: VMContainerPresentation.displayGroup(for: renderGroup, filteredItems: items),
+                            sortOption: devSortOption,
+                            isCollapsed: !expandedVMTools.contains(tool),
+                            onToggle: { toggleVMTool(tool) },
+                            onItemDeleted: { refreshVMScan() }
+                        )
+                    }
+                }
+            } else if vmScanActive {
+                GroupBox {}
+                    .groupBoxStyle(.collapsible(
+                        icon: "cube.transparent",
+                        title: tool,
+                        count: 0,
+                        isCollapsed: true,
+                        isLoading: true,
+                        onToggle: {}
+                    ))
+            }
+        }
+
+        if vmScanActive {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .scaleEffect(0.7)
+                Text("Scanning VM and container runtimes...")
+                    .font(.caption)
+                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+            }
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func toggleVMTool(_ tool: String) {
+        if expandedVMTools.contains(tool) {
+            expandedVMTools.remove(tool)
+        } else {
+            expandedVMTools.insert(tool)
+        }
     }
 
     /// Sum of the displayed rows' sizes, for the group header.
@@ -195,11 +247,8 @@ struct EnvironmentCleanerView: View {
             .controlGroup(Capsule(style: .continuous), level: .primary)
             .padding(.top, 5)
 
-            // VM and container runtimes: real image/VM names and sizes, independent
-            // of the selected environment
-            VMContainerView()
-                .padding(.top, 10)
-                .padding(.bottom, 10)
+            // VM and container runtimes stream into the shared list below,
+            // grouped by tool and collapsed by default
 
             if appState.selectedEnvironment != nil {
                 statsHeader
@@ -216,6 +265,12 @@ struct EnvironmentCleanerView: View {
                         PipPackageCleanerView()
                             .id(selectedEnvironment.name)
                             .padding(.bottom, 10)
+                    }
+
+                    if vmScanActive {
+                        Text("Loading...")
+                            .font(.caption)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
                     }
 
                     ScrollView {
@@ -307,6 +362,8 @@ struct EnvironmentCleanerView: View {
                                 }
                             }
                         }
+
+                        vmRuntimeSections()
                     }
                     .scrollIndicators(scrollIndicators ? .automatic : .never)
                 } else if devEngine.isRunning {
@@ -439,9 +496,11 @@ struct EnvironmentCleanerView: View {
                 appState.selectedEnvironment = PathEnv(name: "All", paths: [])
             }
             devEngine.analyzeIfNeeded()
+            refreshVMScan()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("DevelopmentViewShouldRefresh"))) { _ in
             refreshPaths(force: true)
+            refreshVMScan()
         }
         .onChange(of: devEngine.isRunning) { running in
             if !running {
@@ -496,6 +555,7 @@ struct EnvironmentCleanerView: View {
 
                 Button {
                     refreshPaths(force: true)
+                    refreshVMScan()
                 } label: {
                     Label("Refresh", systemImage: "arrow.counterclockwise")
                 }
