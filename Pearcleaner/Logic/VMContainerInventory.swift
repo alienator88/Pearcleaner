@@ -4,34 +4,13 @@
 //
 //  Lists VM and container runtime disk artifacts with real item names and
 //  sizes: docker images/containers/volumes, colima and lima VMs, OrbStack
-//  machines, UTM bundles, minikube profiles. Read-only; cleanup is offered
-//  through each tool's own CLI after confirmation in the UI.
+//  machines, UTM bundles, minikube profiles. Each tool is scanned in
+//  parallel and reported as soon as it returns, so a slow daemon delays
+//  only its own section. Read-only; cleanup is offered through each tool's
+//  own CLI after confirmation in the UI.
 //
 
 import Foundation
-
-/// Sorting for the VM and container rows.
-enum VMSortOption: String, CaseIterable {
-    case size
-    case name
-    case status
-
-    var title: String {
-        switch self {
-        case .size: return String(localized: "Size")
-        case .name: return String(localized: "Name")
-        case .status: return String(localized: "Status")
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .size: return "number"
-        case .name: return "textformat"
-        case .status: return "power"
-        }
-    }
-}
 
 struct VMContainerGroup: Identifiable {
     enum Section: String, CaseIterable, Identifiable {
@@ -84,28 +63,44 @@ struct VMContainerGroup: Identifiable {
     }
 }
 
-struct VMContainerInventory {
-    let groups: [VMContainerGroup]
-
-    var totalBytes: Int64 {
-        groups.flatMap { $0.items }.filter { $0.kind != .buildCache }.reduce(0) { $0 + $1.sizeBytes }
-    }
-}
-
 enum VMContainerScanner {
-    static func scan() -> VMContainerInventory {
-        var groups: [VMContainerGroup] = []
+    /// Tool keys the scanner reports; groups arrive keyed by these.
+    static var toolKeys: [String] { scanners.map { $0.tool } }
+
+    private static let scanners: [(tool: String, scan: (String) -> [VMContainerGroup])] = [
+        (tool: "Docker", scan: scanDocker(home:)),
+        (tool: "Docker Desktop", scan: { scanDockerDesktop(home: $0).map { [$0] } ?? [] }),
+        (tool: "Colima", scan: scanColima(home:)),
+        (tool: "Lima", scan: scanLima(home:)),
+        (tool: "OrbStack", scan: { scanOrbStack(home: $0).map { [$0] } ?? [] }),
+        (tool: "UTM", scan: { scanUTM(home: $0).map { [$0] } ?? [] }),
+        (tool: "minikube", scan: { scanMinikube(home: $0).map { [$0] } ?? [] })
+    ]
+
+    /// Scans every runtime in parallel and reports each tool's groups as
+    /// they arrive, so a slow daemon delays only its own section.
+    static func scanStreaming(
+        onResult: @escaping (String, [VMContainerGroup]) -> Void,
+        onComplete: @escaping () -> Void
+    ) {
         let home = NSHomeDirectory()
+        let workQueue = DispatchQueue.global(qos: .userInitiated)
+        let scanGroup = DispatchGroup()
 
-        groups.append(contentsOf: scanDocker(home: home))
-        if let group = scanDockerDesktop(home: home) { groups.append(group) }
-        groups.append(contentsOf: scanColima(home: home))
-        groups.append(contentsOf: scanLima(home: home))
-        if let group = scanOrbStack(home: home) { groups.append(group) }
-        if let group = scanUTM(home: home) { groups.append(group) }
-        if let group = scanMinikube(home: home) { groups.append(group) }
+        for scanner in scanners {
+            scanGroup.enter()
+            workQueue.async {
+                let groups = scanner.scan(home)
+                // Enqueued before leave, so main's FIFO order runs every
+                // onResult before onComplete.
+                DispatchQueue.main.async { onResult(scanner.tool, groups) }
+                scanGroup.leave()
+            }
+        }
 
-        return VMContainerInventory(groups: groups)
+        scanGroup.notify(queue: .main) {
+            onComplete()
+        }
     }
 
     // MARK: - Docker (works against any backend: desktop, colima, orbstack, rancher)
