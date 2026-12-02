@@ -18,6 +18,10 @@ struct MainWindow: View {
     // Survives page switches so a Space Lens scan is computed once and both
     // treemap and sunburst keep reading the same tree
     @StateObject private var spaceLensViewModel = SpaceLensViewModel()
+    // Development analysis survives page switches the same way: the engine
+    // keeps scanning in the background while the user reads another page
+    @StateObject private var devEnvEngine = DevEnvAnalysisEngine()
+    @ObservedObject private var activityManager = ViewActivityManager.shared
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var locations: Locations
     @EnvironmentObject var fsm: FolderSettingsManager
@@ -49,74 +53,86 @@ struct MainWindow: View {
         ZStack {
 
             TahoeGlassContainer {
-                HStack(alignment: .center, spacing: 0) {
+                VStack(spacing: 0) {
+                    HStack(alignment: .center, spacing: 0) {
 
-                    Group {
-                        switch appState.currentPage {
-                        case .applications:
-                            withConsole {
-                                applicationsView
-                            }
+                        Group {
+                            switch appState.currentPage {
+                            case .applications:
+                                withConsole {
+                                    applicationsView
+                                }
 
-                        case .orphans:
-                            withConsole {
-                                ZombieView()
-                            }
+                            case .orphans:
+                                withConsole {
+                                    ZombieView()
+                                }
 
-                        case .development:
-                            withConsole {
-                                EnvironmentCleanerView()
-                            }
+                            case .development:
+                                withConsole {
+                                    EnvironmentCleanerView()
+                                        .environmentObject(devEnvEngine)
+                                }
 
-                        case .lipo:
-                            withConsole {
-                                LipoView()
-                            }
+                            case .lipo:
+                                withConsole {
+                                    LipoView()
+                                }
 
-                        case .services:
-                            withConsole {
-                                DaemonView()
-                            }
+                            case .services:
+                                withConsole {
+                                    DaemonView()
+                                }
 
-                        case .snapshots:
-                            withConsole {
-                                SnapshotsView()
-                            }
+                            case .snapshots:
+                                withConsole {
+                                    SnapshotsView()
+                                }
 
-                        case .spaceLens:
-                            withConsole {
-                                SpaceLensView()
-                                    .environmentObject(spaceLensViewModel)
-                            }
+                            case .spaceLens:
+                                withConsole {
+                                    SpaceLensView()
+                                        .environmentObject(spaceLensViewModel)
+                                }
 
-                        case .packages:
-                            withConsole {
-                                PackageView()
-                            }
+                            case .packages:
+                                withConsole {
+                                    PackageView()
+                                }
 
-                        case .plugins:
-                            withConsole {
-                                PluginsView()
-                            }
+                            case .plugins:
+                                withConsole {
+                                    PluginsView()
+                                }
 
-                        case .fileSearch:
-                            withConsole {
-                                FileSearchView()
-                            }
+                            case .fileSearch:
+                                withConsole {
+                                    FileSearchView()
+                                }
 
-                        case .homebrew:
-                            HomebrewView()
-                                .environmentObject(brewManager)
-
-                        case .updater:
-                            withConsole {
-                                AppsUpdaterView()
+                            case .homebrew:
+                                HomebrewView()
                                     .environmentObject(brewManager)
-                                    .environmentObject(updateManager)
+
+                            case .updater:
+                                withConsole {
+                                    AppsUpdaterView()
+                                        .environmentObject(brewManager)
+                                        .environmentObject(updateManager)
+                                }
                             }
                         }
+
                     }
 
+                    // Background activity bar at window level: visible on
+                    // every page (Homebrew has no withConsole wrapper) and
+                    // laid out under the console, so it never covers it.
+                    // The bar guards its own visibility: a second guard here
+                    // would blank the view before its removal transition
+                    // can snapshot it.
+                    ViewActivityBar()
+                        .padding([.horizontal, .bottom], 4)
                 }
             }
 
@@ -209,6 +225,10 @@ struct MainWindow: View {
                 consoleStateData = encoded
             }
         }
+        .animation(
+            animationEnabled ? .spring(response: 0.35, dampingFraction: 0.8) : .none,
+            value: activityManager.isEmpty
+        )
         .toolbar {
             TahoeToolbarItem(placement: .navigation, isGroup: true, hidesSharedBackground: false) {
 
@@ -252,6 +272,12 @@ struct MainWindow: View {
                                         .frame(width: 16)
                                     Text(page.title)
                                         .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
+                                    // Spinner only, no percentage text: macOS menu
+                                    // rows do not animate live progress reliably
+                                    if activityManager.activity(for: page) != nil {
+                                        ProgressView()
+                                            .controlSize(.mini)
+                                    }
                                 }
                             }
                         }

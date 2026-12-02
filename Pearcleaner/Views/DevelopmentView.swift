@@ -13,187 +13,210 @@ struct PathEnv: Identifiable, Hashable, Equatable {
     let paths: [String]
 }
 
-/// Sorting for the Development view path rows.
-enum DevSortOption: String, CaseIterable {
-    case name
-    case size
-    case age
-    case folder
-
-    var title: String {
-        switch self {
-        case .name: return String(localized: "Name")
-        case .size: return String(localized: "Size")
-        case .age: return String(localized: "Age")
-        case .folder: return String(localized: "Folder")
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .name: return "textformat"
-        case .size: return "number"
-        case .age: return "clock"
-        case .folder: return "folder"
-        }
-    }
-}
-
 struct EnvironmentCleanerView: View {
     @EnvironmentObject var appState: AppState
+    @EnvironmentObject var devEngine: DevEnvAnalysisEngine
     @Environment(\.colorScheme) var colorScheme
     @ObservedObject private var consoleManager = GlobalConsoleManager.shared
-    @State private var paths: [PathEnv] = []
     @State private var selectedPaths: Set<String> = []
     @State private var searchText: String = ""
-    @State private var lastRefreshDate: Date?
-    @State private var isLoading: Bool = false
     @State private var collapsedCategories: Set<String> = []
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
     @AppStorage("settings.development.sortOption") private var devSortOption: DevSortOption = .name
-    @State private var pathMetrics: [String: (size: Int64, modified: Date?)] = [:]
+    @State private var vmGroupsByTool: [String: [VMContainerGroup]] = [:]
+    @State private var expandedVMTools: Set<String> = []
+    @State private var vmScanActive = false
 
-    // Store all paths, including "All" and each environment
-    private var allPaths: [PathEnv] {
-        let realPaths = PathLibrary.getPaths()
-        let combined = realPaths.flatMap { $0.paths }
-        return [PathEnv(name: "All", paths: combined)] + realPaths
+    // MARK: - Data from the engine
+
+    /// Environment groups with measured entries, sorted by the selected rule.
+    private var analyzedEnvironments: [DevEnvironmentAnalysis] {
+        devEngine.environmentNames
+            .compactMap { devEngine.results[$0] }
+            .filter { env in env.entries.contains { $0.exists } }
+            .sorted(by: compareEnvironments)
     }
 
-    /// Size and modification date for a catalog path. Wildcard entries
-    /// return zero metrics and sort neutrally; PathRowView still resolves
-    /// them for display and deletion.
-    private func devPathMetrics(_ path: String) -> (size: Int64, modified: Date?) {
-        let expanded = NSString(string: path).expandingTildeInPath
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: expanded, isDirectory: &isDir), isDir.boolValue else {
-            return (0, nil)
+    /// Group-level sort: the same rule the rows use, applied to each
+    /// environment's aggregate. Size sorts the biggest artifacts first,
+    /// name/folder sort alphabetically, age sorts the oldest first.
+    private func compareEnvironments(_ lhs: DevEnvironmentAnalysis, _ rhs: DevEnvironmentAnalysis) -> Bool {
+        switch devSortOption {
+        case .size:
+            if lhs.totalSize != rhs.totalSize { return lhs.totalSize > rhs.totalSize }
+        case .age:
+            let leftDate = lhs.newestModified ?? .distantFuture
+            let rightDate = rhs.newestModified ?? .distantFuture
+            if leftDate != rightDate { return leftDate < rightDate }
+        case .name, .folder:
+            break
         }
-        let url = URL(fileURLWithPath: expanded)
-        let size = totalSizeOnDisk(for: url)
-        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        return (size, modified)
+        return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
     }
 
-    /// Sort keys shared by every sort option: bigger and older first where
-    /// relevant, path as the stable tie breaker.
-    private func sortedPaths(_ paths: [String]) -> [String] {
-        paths.sorted { left, right in
+    /// Row-level sort inside one environment group. Bigger and older first
+    /// where relevant, path as the stable tie breaker.
+    private func sortedEntries(_ entries: [DevPathAnalysis]) -> [DevPathAnalysis] {
+        entries.sorted { left, right in
             switch devSortOption {
             case .name:
-                return left.localizedCaseInsensitiveCompare(right) == .orderedAscending
+                break
             case .size:
-                let leftSize = pathMetrics[left]?.size ?? 0
-                let rightSize = pathMetrics[right]?.size ?? 0
-                if leftSize != rightSize { return leftSize > rightSize }
+                if left.sizeBytes != right.sizeBytes { return left.sizeBytes > right.sizeBytes }
             case .age:
-                // Oldest first; missing dates sort as newest so unknowns sink.
-                let leftDate = pathMetrics[left]?.modified ?? .distantFuture
-                let rightDate = pathMetrics[right]?.modified ?? .distantFuture
+                let leftDate = left.modifiedDate ?? .distantFuture
+                let rightDate = right.modifiedDate ?? .distantFuture
                 if leftDate != rightDate { return leftDate < rightDate }
             case .folder:
-                let leftFolder = (left as NSString).deletingLastPathComponent
-                let rightFolder = (right as NSString).deletingLastPathComponent
+                let leftFolder = (left.rawPath as NSString).deletingLastPathComponent
+                let rightFolder = (right.rawPath as NSString).deletingLastPathComponent
                 if leftFolder != rightFolder {
                     return leftFolder.localizedCaseInsensitiveCompare(rightFolder) == .orderedAscending
                 }
-                return left.localizedCaseInsensitiveCompare(right) == .orderedAscending
             }
-            return left.localizedCaseInsensitiveCompare(right) == .orderedAscending
+            return left.rawPath.localizedCaseInsensitiveCompare(right.rawPath) == .orderedAscending
         }
     }
 
-    private func refreshPaths() {
-        GlobalConsoleManager.shared.appendOutput("Refreshing development paths...\n", source: CurrentPage.development.title)
-        isLoading = true
-
-        Task {
-            await refreshPathsAsync()
-        }
+    private func filteredEntries(_ entries: [DevPathAnalysis]) -> [DevPathAnalysis] {
+        guard !searchText.isEmpty else { return entries }
+        return entries.filter { $0.rawPath.localizedCaseInsensitiveContains(searchText) }
     }
 
-    private func refreshPathsAsync() async {
-        let fileManager = FileManager.default
-        let refreshedPaths = allPaths.map { env in
-            let validPaths = env.paths.filter {
-                let expanded = NSString(string: $0).expandingTildeInPath
-                var isDir: ObjCBool = false
-                if fileManager.fileExists(atPath: expanded, isDirectory: &isDir) {
-                    if isDir.boolValue {
-                        if let contents = try? fileManager.contentsOfDirectory(atPath: expanded) {
-                            return contents.filter { $0 != ".DS_Store" }.isEmpty == false
-                        }
-                    } else {
-                        return true
-                    }
-                }
-                return false
-            }
-            return PathEnv(name: env.name, paths: validPaths)
-        }
-
-        // Sort keys for the path rows, computed once per refresh so the
-        // sort menu does not stat the disk on every render.
-        var metrics: [String: (size: Int64, modified: Date?)] = [:]
-        for env in refreshedPaths {
-            for path in env.paths {
-                guard metrics[path] == nil else { continue }
-                metrics[path] = devPathMetrics(path)
-            }
-        }
-
-        await MainActor.run {
-            self.paths = refreshedPaths
-            self.pathMetrics = metrics
-            self.lastRefreshDate = Date()
-            self.isLoading = false
-            GlobalConsoleManager.shared.appendOutput("✓ Refreshed development paths\n", source: CurrentPage.development.title)
-
-            // Update selected environment to its refreshed version
-            if let selected = appState.selectedEnvironment {
-                if let updated = paths.first(where: { $0.name == selected.name }) {
-                    appState.selectedEnvironment = updated
-                } else {
-                    appState.selectedEnvironment = nil
-                }
-            } else {
-                // Default to "All" if no environment is selected and paths exist
-                if let allEnvironment = paths.first(where: { $0.name == "All" }),
-                   !allEnvironment.paths.isEmpty {
-                    appState.selectedEnvironment = allEnvironment
-                }
-            }
-
-            // Clear selection when refreshing paths
-            selectedPaths.removeAll()
-        }
+    /// Paths of one environment as the selection toolbar and env menu see them.
+    private func availablePaths(for environment: DevEnvironmentAnalysis) -> [String] {
+        filteredEntries(environment.entries).map(\.rawPath)
     }
 
-    // Computed property for filtered paths
-    private var filteredPaths: [PathEnv] {
-        guard let selectedEnvironment = appState.selectedEnvironment else { return [] }
 
-        if searchText.isEmpty {
-            return [selectedEnvironment]
-        }
-
-        let filteredEnvironment = PathEnv(
-            name: selectedEnvironment.name,
-            paths: selectedEnvironment.paths.filter { path in
-                path.localizedCaseInsensitiveContains(searchText)
+    private func refreshVMScan() {
+        guard !vmScanActive else { return }
+        vmScanActive = true
+        VMContainerScanner.scanStreaming(
+            onResult: { tool, groups in
+                vmGroupsByTool[tool] = groups
+            },
+            onComplete: {
+                vmScanActive = false
+                let detected = VMContainerPresentation.detectedToolCount(for: vmGroupsByTool)
+                if detected > 0 {
+                    GlobalConsoleManager.shared.appendOutput("✓ Scanned VM and container runtimes (\(detected) tool\(detected == 1 ? "" : "s") detected)\n", source: CurrentPage.development.title)
+                }
             }
         )
-
-        return [filteredEnvironment]
     }
 
-    // Total count of paths for stats
-    private var totalPathsCount: Int {
-        if let selectedEnvironment = appState.selectedEnvironment {
-            return selectedEnvironment.paths.count
+    /// VM and container sections in the shared list. Each tool gets its own
+    /// collapsible GroupBox; tools that have not reported yet show a loading
+    /// header while the scan runs.
+    @ViewBuilder
+    private func vmRuntimeSections() -> some View {
+        let search = searchText.trimmingCharacters(in: .whitespaces)
+
+        ForEach(VMContainerScanner.toolKeys, id: \.self) { tool in
+            if let groups = vmGroupsByTool[tool] {
+                ForEach(groups) { group in
+                    let items = VMContainerPresentation.filteredVMItems(group.items, search: search)
+                    if let renderGroup = VMContainerPresentation.shouldRenderGroup(
+                        group: group,
+                        filteredItems: items,
+                        searchIsEmpty: search.isEmpty
+                    ) {
+                        VMContainerGroupView(
+                            group: VMContainerPresentation.displayGroup(for: renderGroup, filteredItems: items),
+                            sortOption: devSortOption,
+                            isCollapsed: !expandedVMTools.contains(tool),
+                            onToggle: { toggleVMTool(tool) },
+                            onItemDeleted: { refreshVMScan() }
+                        )
+                    }
+                }
+            } else if vmScanActive {
+                GroupBox {}
+                    .groupBoxStyle(.collapsible(
+                        icon: "cube.transparent",
+                        title: tool,
+                        count: 0,
+                        isCollapsed: true,
+                        isLoading: true,
+                        onToggle: {}
+                    ))
+            }
+        }
+
+        if vmScanActive {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .scaleEffect(0.7)
+                Text("Scanning VM and container runtimes...")
+                    .font(.caption)
+                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+            }
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func toggleVMTool(_ tool: String) {
+        if expandedVMTools.contains(tool) {
+            expandedVMTools.remove(tool)
+        } else {
+            expandedVMTools.insert(tool)
+        }
+    }
+
+    /// Sum of the displayed rows' sizes, for the group header.
+    private func groupSize(_ environment: DevEnvironmentAnalysis) -> String {
+        let total = filteredEntries(environment.entries).map(\.sizeBytes).reduce(0, +)
+        return formatByte(size: total).human
+    }
+
+    /// Row count in the selected environment ("All" = every group's rows).
+    private var displayedRowCount: Int {
+        if let selected = selectedEnvironmentAnalysis {
+            if selected.name == "All" {
+                return analyzedEnvironments.reduce(0) { $0 + filteredEntries($1.entries).count }
+            }
+            return filteredEntries(selected.entries).count
         }
         return 0
+    }
+
+    /// The environment selected in the toolbar menu, resolved against engine
+    /// results. "All" is synthesized from every analyzed group.
+    private var selectedEnvironmentAnalysis: DevEnvironmentAnalysis? {
+        guard let selected = appState.selectedEnvironment else { return nil }
+        if selected.name == "All" {
+            guard !analyzedEnvironments.isEmpty else { return nil }
+            return DevEnvironmentAnalysis(
+                name: "All",
+                entries: analyzedEnvironments.flatMap(\.entries)
+            )
+        }
+        return devEngine.results[selected.name]
+    }
+
+    // MARK: - Refresh
+
+    private func refreshPaths(force: Bool = false) {
+        if force {
+            devEngine.cancel()
+        }
+        devEngine.analyzeIfNeeded()
+    }
+
+    /// Drops selections whose path measurably vanished in the latest analysis,
+    /// so the toolbar count never offers to delete folders that no longer
+    /// exist. Only runs when the engine is idle: mid-scan results only hold
+    /// finished environments, and pruning against them would wipe valid
+    /// selections from environments still being measured.
+    private func pruneStaleSelection() {
+        guard !devEngine.isRunning, let selected = selectedEnvironmentAnalysis else { return }
+        let gone = selected.entries.filter { !$0.exists }.map(\.rawPath)
+        let stale = selectedPaths.intersection(gone)
+        if !stale.isEmpty {
+            selectedPaths.subtract(stale)
+        }
     }
 
     var body: some View {
@@ -224,151 +247,145 @@ struct EnvironmentCleanerView: View {
             .controlGroup(Capsule(style: .continuous), level: .primary)
             .padding(.top, 5)
 
-            // VM and container runtimes: real image/VM names and sizes, independent
-            // of the selected environment
-            VMContainerView()
-                .padding(.top, 10)
-                .padding(.bottom, 10)
+            // VM and container runtimes stream into the shared list below,
+            // grouped by tool and collapsed by default
 
-            if let selectedEnvironment = appState.selectedEnvironment, filteredPaths.count > 0 {
+            if appState.selectedEnvironment != nil {
+                statsHeader
 
-                // Stats header
-                HStack {
-                    let filteredCount = filteredPaths.first?.paths.count ?? 0
-                    Text("\(filteredCount) path\(filteredCount == 1 ? "" : "s")")
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                if let selectedEnvironment = selectedEnvironmentAnalysis {
+                    let workspaceIDEs = ["VS Code", "Cursor", "Zed"]
+                    let packageManagers = ["Pip"]
 
-                    if isLoading {
+                    if workspaceIDEs.contains(selectedEnvironment.name) {
+                        WorkspaceStorageCleanerView(ideName: selectedEnvironment.name)
+                            .id(selectedEnvironment.name)
+                            .padding(.bottom, 10)
+                    } else if packageManagers.contains(selectedEnvironment.name) {
+                        PipPackageCleanerView()
+                            .id(selectedEnvironment.name)
+                            .padding(.bottom, 10)
+                    }
+
+                    if vmScanActive {
                         Text("Loading...")
                             .font(.caption)
                             .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
                     }
 
-                    Spacer()
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            if selectedEnvironment.name == "All" {
+                                // Show categorized view for "All" environment
+                                ForEach(analyzedEnvironments, id: \.name) { environment in
+                                    let environmentEntries = sortedEntries(filteredEntries(environment.entries))
 
-                    Menu {
-                        ForEach(DevSortOption.allCases, id: \.self) { option in
-                            Button {
-                                devSortOption = option
-                            } label: {
-                                Label(option.title, systemImage: option.systemImage)
-                            }
-                        }
-                    } label: {
-                        Label(devSortOption.title, systemImage: "arrow.up.arrow.down")
-                            .font(.caption)
-                    }
-                    .controlSize(.small)
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("Sort paths by name, size, age or folder")
+                                    if !environmentEntries.isEmpty {
+                                        let isCollapsed = collapsedCategories.contains(environment.name)
 
-                    if let lastRefresh = lastRefreshDate {
-                        TimelineView(.periodic(from: lastRefresh, by: 1.0)) { _ in
-                            Text("Updated \(formatRelativeTime(lastRefresh))")
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                        }
-                    }
-                }
-                .padding(.vertical)
-
-                // Add workspace storage cleaner for certain IDEs
-                let workspaceIDEs = ["VS Code", "Cursor", "Zed"]
-                let packageManagers = ["Pip"]
-
-                if workspaceIDEs.contains(selectedEnvironment.name) {
-                    WorkspaceStorageCleanerView(ideName: selectedEnvironment.name)
-                        .id(selectedEnvironment.name)
-                        .padding(.bottom, 10)
-                } else if packageManagers.contains(selectedEnvironment.name) {
-                    PipPackageCleanerView()
-                        .id(selectedEnvironment.name)
-                        .padding(.bottom, 10)
-                }
-
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        if selectedEnvironment.name == "All" {
-                            // Show categorized view for "All" environment
-                            ForEach(paths.filter { !$0.paths.isEmpty && $0.name != "All" }, id: \.name) { environment in
-                                let environmentPaths = sortedPaths(environment.paths.filter { path in
-                                    searchText.isEmpty || path.localizedCaseInsensitiveContains(searchText)
-                                })
-
-                                if !environmentPaths.isEmpty {
-                                    let isCollapsed = environmentPaths.isEmpty || collapsedCategories.contains(environment.name)
-
-                                    GroupBox {
-                                        if !isCollapsed {
-                                            ForEach(environmentPaths, id: \.self) { path in
-                                                PathRowView(
-                                                    path: path,
-                                                    isSelected: Binding(
-                                                        get: { selectedPaths.contains(path) },
-                                                        set: { isSelected in
-                                                            if isSelected {
-                                                                selectedPaths.insert(path)
-                                                            } else {
-                                                                selectedPaths.remove(path)
+                                        GroupBox {
+                                            if !isCollapsed {
+                                                ForEach(environmentEntries) { entry in
+                                                    PathRowView(
+                                                        entry: entry,
+                                                        isSelected: Binding(
+                                                            get: { selectedPaths.contains(entry.rawPath) },
+                                                            set: { isSelected in
+                                                                if isSelected {
+                                                                    selectedPaths.insert(entry.rawPath)
+                                                                } else {
+                                                                    selectedPaths.remove(entry.rawPath)
+                                                                }
                                                             }
-                                                        }
-                                                    )
-                                                ) {
-                                                    refreshPaths()
-                                                    selectedPaths.remove(path)
+                                                        )
+                                                    ) {
+                                                        refreshPaths(force: true)
+                                                                    selectedPaths.remove(entry.rawPath)
+                                                    }
+                                                    .transition(.opacity.combined(with: .slide))
                                                 }
                                             }
-                                            .transition(.opacity.combined(with: .slide))
+                                        }
+                                        .groupBoxStyle(.collapsible(
+                                            title: environment.name,
+                                            count: environmentEntries.count,
+                                            isCollapsed: isCollapsed,
+                                            onToggle: {
+                                                if isCollapsed {
+                                                    collapsedCategories.remove(environment.name)
+                                                } else {
+                                                    collapsedCategories.insert(environment.name)
+                                                }
+                                            }
+                                        ))
+                                        .overlay(alignment: .trailing) {
+                                            Text(verbatim: groupSize(environment))
+                                                .font(.caption)
+                                                .monospacedDigit()
+                                                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                                                .padding(.trailing, 8)
                                         }
                                     }
-                                    .groupBoxStyle(.collapsible(
-                                        title: environment.name,
-                                        count: environmentPaths.count,
-                                        isCollapsed: isCollapsed,
-                                        onToggle: {
-                                            if isCollapsed {
-                                                collapsedCategories.remove(environment.name)
-                                            } else {
-                                                collapsedCategories.insert(environment.name)
-                                            }
-                                        }
-                                    ))
                                 }
-                            }
-                        } else {
-                            // Show regular path list for specific environments
-                            if let filteredEnvironment = filteredPaths.first {
-                                ForEach(sortedPaths(filteredEnvironment.paths), id: \.self) { path in
+
+                                if devEngine.isRunning && analyzedEnvironments.isEmpty {
+                                    GroupBox {
+                                        HStack(spacing: 8) {
+                                                            ProgressView()
+                                            Text("Analyzing dev environments...")
+                                                .font(.callout)
+                                                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 20)
+                                    }
+                                }
+                            } else {
+                                // Show regular path list for specific environments
+                                ForEach(sortedEntries(filteredEntries(selectedEnvironment.entries))) { entry in
                                     PathRowView(
-                                        path: path,
+                                        entry: entry,
                                         isSelected: Binding(
-                                            get: { selectedPaths.contains(path) },
+                                            get: { selectedPaths.contains(entry.rawPath) },
                                             set: { isSelected in
                                                 if isSelected {
-                                                    selectedPaths.insert(path)
-                                                } else {
-                                                    selectedPaths.remove(path)
-                                                }
-                                            }
-                                        )
+                                                    selectedPaths.insert(entry.rawPath)
+                                                                } else {
+                                                                    selectedPaths.remove(entry.rawPath)
+                                                                }
+                                                            }
+                                                        )
                                     ) {
-                                        refreshPaths()
-                                        selectedPaths.remove(path)
-                                        if let env = appState.selectedEnvironment,
-                                           paths.first(where: { $0.name == env.name })?.paths.isEmpty ?? true {
-                                            appState.selectedEnvironment = nil
-                                        }
+                                        refreshPaths(force: true)
+                                        selectedPaths.remove(entry.rawPath)
                                     }
                                 }
                             }
                         }
+
+                        vmRuntimeSections()
                     }
+                    .scrollIndicators(scrollIndicators ? .automatic : .never)
+                } else if devEngine.isRunning {
+                    VStack(alignment: .center) {
+                        Spacer()
+                        ProgressView()
+                        Text("Analyzing dev environments...")
+                            .font(.callout)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    VStack(alignment: .center) {
+                        Spacer()
+                        Text("Select an environment to view stored cache")
+                            .font(.title2)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .scrollIndicators(scrollIndicators ? .automatic : .never)
             } else {
                 VStack(alignment: .center) {
                     Spacer()
@@ -378,7 +395,6 @@ struct EnvironmentCleanerView: View {
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
-
             }
 
         }
@@ -387,24 +403,20 @@ struct EnvironmentCleanerView: View {
         .safeAreaInset(edge: .bottom) {
             if !selectedPaths.isEmpty {
                 // Show selection toolbar only when items are selected
-                if let selectedEnvironment = appState.selectedEnvironment, !selectedEnvironment.paths.isEmpty {
+                if let selectedEnvironment = selectedEnvironmentAnalysis, !selectedEnvironment.entries.isEmpty {
                     HStack {
                         Spacer()
 
                         HStack(spacing: 10) {
-                            let availablePaths = selectedEnvironment.name == "All" ?
-                                paths.filter { !$0.paths.isEmpty && $0.name != "All" }.flatMap { env in
-                                    env.paths.filter { path in
-                                        searchText.isEmpty || path.localizedCaseInsensitiveContains(searchText)
-                                    }
-                                } :
-                                (filteredPaths.first?.paths ?? [])
+                            let selectablePaths = selectedEnvironment.name == "All" ?
+                                analyzedEnvironments.flatMap { availablePaths(for: $0) } :
+                                availablePaths(for: selectedEnvironment)
 
-                            Button(selectedPaths.count == availablePaths.count ? "Deselect All" : "Select All") {
-                                if selectedPaths.count == availablePaths.count {
+                            Button(selectedPaths.count == selectablePaths.count ? "Deselect All" : "Select All") {
+                                if selectedPaths.count == selectablePaths.count {
                                     selectedPaths.removeAll()
                                 } else {
-                                    selectedPaths = Set(availablePaths)
+                                    selectedPaths = Set(selectablePaths)
                                 }
                             }
                             .buttonStyle(ControlGroupButtonStyle(
@@ -419,16 +431,14 @@ struct EnvironmentCleanerView: View {
                             Button("Delete \(selectedPaths.count) Selected Folders") {
                                 showCustomAlert(title: "Warning", message: "This will delete \(selectedPaths.count) selected folders. Are you sure?", style: .warning, onOk: {
                                     GlobalConsoleManager.shared.appendOutput("Starting deletion of \(selectedPaths.count) development folder(s)...\n", source: CurrentPage.development.title)
-                                    let urls = selectedPaths.map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) }
+                                    let urls = selectedPaths.flatMap { rawPath -> [URL] in
+                                        expandForDeletion(rawPath).map { URL(fileURLWithPath: $0) }
+                                    }
                                     let bundleName = "Development - Folders (\(selectedPaths.count))"
                                     let _ = FileManagerUndo.shared.deleteFiles(at: urls, bundleName: bundleName)
                                     GlobalConsoleManager.shared.appendOutput("✓ Completed deletion of \(selectedPaths.count) folder(s)\n", source: CurrentPage.development.title)
                                     selectedPaths.removeAll()
-                                    refreshPaths()
-                                    if let env = appState.selectedEnvironment,
-                                       paths.first(where: { $0.name == env.name })?.paths.isEmpty ?? true {
-                                        appState.selectedEnvironment = nil
-                                    }
+                                    refreshPaths(force: true)
                                 })
                             }
                             .buttonStyle(ControlGroupButtonStyle(
@@ -441,16 +451,17 @@ struct EnvironmentCleanerView: View {
                             Divider().frame(height: 10)
 
                             Button("Delete \(selectedPaths.count) Selected Contents") {
-                                showCustomAlert(title: "Warning", message: "This will delete the contents of \(selectedPaths.count) selected folders. Are you sure?", style: .warning, onOk: {
+                                showCustomAlert(title: "Warning", message: "This will delete the contents of \(selectedPaths.count) folders. Are you sure?", style: .warning, onOk: {
                                     GlobalConsoleManager.shared.appendOutput("Starting deletion of contents from \(selectedPaths.count) folder(s)...\n", source: CurrentPage.development.title)
                                     var allContentURLs: [URL] = []
                                     let fm = FileManager.default
-                                    for path in selectedPaths {
-                                        let expanded = NSString(string: path).expandingTildeInPath
-                                        if let contents = try? fm.contentsOfDirectory(atPath: expanded) {
-                                            for item in contents {
-                                                let itemPath = (expanded as NSString).appendingPathComponent(item)
-                                                allContentURLs.append(URL(fileURLWithPath: itemPath))
+                                    for rawPath in selectedPaths {
+                                        for expanded in expandForDeletion(rawPath) {
+                                            if let contents = try? fm.contentsOfDirectory(atPath: expanded) {
+                                                for item in contents {
+                                                    let itemPath = (expanded as NSString).appendingPathComponent(item)
+                                                    allContentURLs.append(URL(fileURLWithPath: itemPath))
+                                                }
                                             }
                                         }
                                     }
@@ -460,11 +471,7 @@ struct EnvironmentCleanerView: View {
                                         GlobalConsoleManager.shared.appendOutput("✓ Completed deletion of contents\n", source: CurrentPage.development.title)
                                     }
                                     selectedPaths.removeAll()
-                                    refreshPaths()
-                                    if let env = appState.selectedEnvironment,
-                                       paths.first(where: { $0.name == env.name })?.paths.isEmpty ?? true {
-                                        appState.selectedEnvironment = nil
-                                    }
+                                    refreshPaths(force: true)
                                 })
                             }
                             .buttonStyle(ControlGroupButtonStyle(
@@ -483,10 +490,22 @@ struct EnvironmentCleanerView: View {
             }
         }
         .onAppear {
-            refreshPaths()
+            // Keep the default "All" selection; a completed or running scan
+            // is shown as-is, no restart on every page visit.
+            if appState.selectedEnvironment == nil {
+                appState.selectedEnvironment = PathEnv(name: "All", paths: [])
+            }
+            devEngine.analyzeIfNeeded()
+            refreshVMScan()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("DevelopmentViewShouldRefresh"))) { _ in
-            refreshPaths()
+            refreshPaths(force: true)
+            refreshVMScan()
+        }
+        .onChange(of: devEngine.isRunning) { running in
+            if !running {
+                pruneStaleSelection()
+            }
         }
         .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbar {
@@ -509,19 +528,20 @@ struct EnvironmentCleanerView: View {
                     Label("Console", systemImage: consoleManager.showConsole ? "terminal.fill" : "terminal")
                 }
                 .help("Toggle console output")
-                
+
                 Menu {
-                    ForEach(paths, id: \.self) { environment in
+                    ForEach(devEngine.environmentNames, id: \.self) { name in
+                        let count = devEngine.results[name]?.entries.filter(\.exists).count ?? 0
                         Group {
-                            if environment.paths.isEmpty {
-                                Text(verbatim: "\(environment.name) (0)")
+                            if count == 0 && (devEngine.isRunning || !devEngine.hasCompletedOnce) {
+                                Text(verbatim: "\(name) (...)")
                                     .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
                             } else {
                                 Button {
-                                    appState.selectedEnvironment = environment
+                                    appState.selectedEnvironment = PathEnv(name: name, paths: [])
                                     selectedPaths.removeAll()
                                 } label: {
-                                    Text(verbatim: "\(environment.name) (\(environment.paths.count))")
+                                    Text(verbatim: "\(name) (\(count))")
                                         .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
                                 }
                             }
@@ -534,7 +554,8 @@ struct EnvironmentCleanerView: View {
                 .menuIndicator(.hidden)
 
                 Button {
-                    refreshPaths()
+                    refreshPaths(force: true)
+                    refreshVMScan()
                 } label: {
                     Label("Refresh", systemImage: "arrow.counterclockwise")
                 }
@@ -542,25 +563,86 @@ struct EnvironmentCleanerView: View {
             }
         }
     }
+
+    /// Concrete filesystem paths for a catalog path (wildcards expanded).
+    private func expandForDeletion(_ rawPath: String) -> [String] {
+        if let analysis = devEngine.results[appState.selectedEnvironment?.name ?? ""]?.entries.first(where: { $0.rawPath == rawPath }) {
+            return analysis.resolvedPaths
+        }
+        // "All" selection or a path from another environment: look it up
+        // across every analyzed environment.
+        for environment in analyzedEnvironments {
+            if let entry = environment.entries.first(where: { $0.rawPath == rawPath }) {
+                return entry.resolvedPaths
+            }
+        }
+        return [NSString(string: rawPath).expandingTildeInPath]
+    }
+
+    @ViewBuilder
+    private var statsHeader: some View {
+        HStack {
+            Text("\(displayedRowCount) path\(displayedRowCount == 1 ? "" : "s")")
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+
+            if devEngine.isRunning {
+                HStack(spacing: 4) {
+                    Text("Analyzing \(devEngine.completedCount)/\(devEngine.totalCount)")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    ProgressView(value: devEngine.totalCount > 0 ? Double(devEngine.completedCount) / Double(devEngine.totalCount) : 0)
+                        .frame(width: 60)
+                        .controlSize(.mini)
+                }
+            }
+
+            if let lastCompleted = devEngine.lastCompleted, !devEngine.isRunning {
+                TimelineView(.periodic(from: lastCompleted, by: 1.0)) { _ in
+                    Text("Updated \(formatRelativeTime(lastCompleted))")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                }
+            }
+
+            Spacer()
+
+            Menu {
+                ForEach(DevSortOption.allCases, id: \.self) { option in
+                    Button {
+                        devSortOption = option
+                    } label: {
+                        Label(option.title, systemImage: option.systemImage)
+                    }
+                }
+            } label: {
+                Label(devSortOption.title, systemImage: "arrow.up.arrow.down")
+                    .font(.caption)
+            }
+            .controlSize(.small)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Sort environments and paths by name, size, age or folder")
+        }
+        .padding(.vertical)
+    }
 }
 
 
 struct PathRowView: View {
+    @EnvironmentObject var devEngine: DevEnvAnalysisEngine
     @Environment(\.colorScheme) var colorScheme
-    let path: String
+    let entry: DevPathAnalysis
     @Binding var isSelected: Bool
     let onDelete: () -> Void
-    @State private var exists: Bool = false
-    @State private var isEmpty: Bool = false
-    @State private var matchingPaths: [String] = []
-    @State private var sizeLoading: Bool = true
-    @State private var size: Int64 = 0
 
     var body: some View {
-
         VStack(alignment: .leading, spacing: 10) {
-            if !matchingPaths.isEmpty {
-                ForEach(matchingPaths, id: \.self) { matchedPath in
+            if !entry.resolvedPaths.isEmpty {
+                ForEach(entry.resolvedPaths, id: \.self) { matchedPath in
                     HStack(spacing: 15) {
                         // Selection checkbox - OUTSIDE the background
                         Button(action: { isSelected.toggle() }) {
@@ -574,56 +656,44 @@ struct PathRowView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Button {
-                                openInFinder(matchedPath)
-                            } label: {
-                                Image(systemName: "folder")
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
-
-                            matchedPath.pathWithArrows()
-                                .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
-                                .font(.headline)
-
-                            Spacer()
-
-                            Text(formatByte(size: size).human)
-                                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-
-                            HStack(spacing: 10) {
-                                Button("Delete Folder") {
-                                    deleteFolder(matchedPath)
+                                    openInFinder(matchedPath)
+                                } label: {
+                                    Image(systemName: "folder")
                                 }
-                                .buttonStyle(.borderless)
-                                .controlSize(.mini)
-                                .foregroundStyle(.red)
-                                .help("Delete the folder")
+                                .buttonStyle(.plain)
+                                .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
 
-                                Divider().frame(height: 10)
+                                matchedPath.pathWithArrows()
+                                    .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
+                                    .font(.headline)
 
-                                Button("Delete Contents") {
-                                    deleteFolderContents(matchedPath)
-                                }
-                                .buttonStyle(.borderless)
-                                .controlSize(.mini)
-                                .foregroundStyle(.red)
-                                .disabled(isEmpty)
-                                .help("Delete all files within this folder")
-                                }
+                                Spacer()
 
-                            }
-                            .onAppear {
-                                DispatchQueue.global(qos: .userInitiated).async {
-                                    if let url = URL(string: matchedPath) {
-                                        let calculatedSize = totalSizeOnDisk(for: url)
+                                Text(verbatim: formatByte(size: perPathSize(matchedPath)).human)
+                                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
 
-                                        DispatchQueue.main.async {
-                                            self.size = calculatedSize
-                                        }
+                                HStack(spacing: 10) {
+                                    Button("Delete Folder") {
+                                        deleteFolder(matchedPath)
                                     }
-                                }
-                            }
+                                    .buttonStyle(.borderless)
+                                    .controlSize(.mini)
+                                    .foregroundStyle(.red)
+                                    .help("Delete the folder")
 
+                                    Divider().frame(height: 10)
+
+                                    Button("Delete Contents") {
+                                        deleteFolderContents(matchedPath)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .controlSize(.mini)
+                                    .foregroundStyle(.red)
+                                    .disabled(entry.isEmptyFolder(atResolved: matchedPath))
+                                    .help("Delete all files within this folder")
+                                }
+
+                            }
                         }
                         .frame(maxWidth: .infinity)
                         .padding()
@@ -632,7 +702,7 @@ struct PathRowView: View {
                 }
             } else {
                 HStack {
-                    Text(expandTilde(path))
+                    Text(expandTilde(entry.rawPath))
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
@@ -646,91 +716,13 @@ struct PathRowView: View {
                 .background(ThemeColors.shared(for: colorScheme).secondaryBG.clipShape(RoundedRectangle(cornerRadius: 8)))
             }
         }
-        .onAppear {
-            checkPath(path)
-        }
     }
 
-    private func checkPath(_ path: String) {
-        let expandedPath = NSString(string: path).expandingTildeInPath
-        let fileManager = FileManager.default
-
-        if path.contains("*") {
-            // Handle wildcard paths
-            if expandedPath.contains("/*/") {
-                // Handle middle wildcard like ~/.gem/ruby/*/cache/
-                let components = expandedPath.split(separator: "*", maxSplits: 1, omittingEmptySubsequences: true)
-                guard components.count == 2 else {
-                    exists = false
-                    matchingPaths = []
-                    return
-                }
-
-                let basePath = String(components[0]) // Path before wildcard
-                let remainderPath = String(components[1]) // Path after wildcard
-
-                do {
-                    let contents = try fileManager.contentsOfDirectory(atPath: basePath)
-                        .filter { $0 != ".DS_Store" } // Exclude .DS_Store
-
-                    let matchingFolders = contents.filter {
-                        fileManager.fileExists(atPath: (basePath as NSString).appendingPathComponent($0), isDirectory: nil)
-                    }.map { (basePath as NSString).appendingPathComponent($0) }
-
-                    matchingPaths = matchingFolders.compactMap { folder in
-                        let fullPath = (folder as NSString).appendingPathComponent(remainderPath)
-                        return fileManager.fileExists(atPath: fullPath) ? fullPath : nil
-                    }
-
-                    exists = !matchingPaths.isEmpty
-                    isEmpty = matchingPaths.allSatisfy { folder in
-                        if let innerContents = try? fileManager.contentsOfDirectory(atPath: folder) {
-                            return innerContents.filter { $0 != ".DS_Store" }.isEmpty
-                        }
-                        return true
-                    }
-                } catch {
-                    exists = false
-                    matchingPaths = []
-                }
-            } else {
-                // Handle partial folder wildcard like ~/Library/Application Support/Google/AndroidStudio*/
-                let basePath = NSString(string: expandedPath).deletingLastPathComponent
-                let partialComponent = NSString(string: expandedPath).lastPathComponent.replacingOccurrences(of: "*", with: "")
-
-                do {
-                    let contents = try fileManager.contentsOfDirectory(atPath: basePath)
-                        .filter { $0 != ".DS_Store" } // Exclude .DS_Store
-
-                    matchingPaths = contents.filter { $0.hasPrefix(partialComponent) }
-                        .map { (basePath as NSString).appendingPathComponent($0) }
-
-                    exists = !matchingPaths.isEmpty
-                    isEmpty = matchingPaths.allSatisfy { folder in
-                        if let innerContents = try? fileManager.contentsOfDirectory(atPath: folder) {
-                            return innerContents.filter { $0 != ".DS_Store" }.isEmpty
-                        }
-                        return true
-                    }
-                } catch {
-                    exists = false
-                    matchingPaths = []
-                }
-            }
-        } else {
-            // Normal path handling
-            exists = fileManager.fileExists(atPath: expandedPath)
-            if exists {
-                if let contents = try? fileManager.contentsOfDirectory(atPath: expandedPath) {
-                    isEmpty = contents.filter { $0 != ".DS_Store" }.isEmpty // Exclude .DS_Store
-                } else {
-                    isEmpty = true
-                }
-                matchingPaths = [expandedPath]
-            } else {
-                matchingPaths = []
-            }
-        }
+    /// Size of one concrete resolved path, straight from the engine's
+    /// measurements. No disk walk here: the engine already sized every
+    /// resolved path while scanning off the main thread.
+    private func perPathSize(_ matchedPath: String) -> Int64 {
+        return entry.size(ofResolved: matchedPath)
     }
 
     private func expandTilde(_ path: String) -> String {
@@ -758,7 +750,7 @@ struct PathRowView: View {
                 let bundleName = "Development - \(folderName) Contents"
                 let _ = FileManagerUndo.shared.deleteFiles(at: contentURLs, bundleName: bundleName)
             }
-            checkPath(path) // Recheck the state after deletion
+            onDelete()
         } catch {
             printOS("Error deleting contents of folder: \(error)")
         }
@@ -1704,4 +1696,3 @@ struct PipPackageCleanerView: View {
         return []
     }
 }
-

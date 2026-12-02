@@ -2,178 +2,29 @@
 //  VMContainerView.swift
 //  Pearcleaner
 //
-//  Development view section: lists images, containers, volumes, build cache
-//  and VM disks per runtime with real names and sizes. Deleting runs the
-//  tool's own CLI (after confirmation), or trashes UTM bundles; file paths
-//  reuse the app's FileManagerUndo trash flow.
+//  Development view sections for VM and container runtimes. Each tool's
+//  group renders as a collapsible entry in the environments list, sorted
+//  by the shared development sort option. Deleting runs the tool's own
+//  CLI (after confirmation), or trashes UTM bundles; file paths reuse
+//  the app's FileManagerUndo trash flow.
 //
 
 import SwiftUI
 
-struct VMContainerView: View {
-    @EnvironmentObject var appState: AppState
-    @Environment(\.colorScheme) var colorScheme
-    @ObservedObject private var consoleManager = GlobalConsoleManager.shared
-    @State private var inventory: VMContainerInventory?
-    @State private var isScanning = false
-    @State private var lastScan: Date?
-    @AppStorage("settings.development.vmSortOption") private var vmSortOption: VMSortOption = .size
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Image(systemName: "shippingbox.and.arrow.backward")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 30, height: 30)
-                    .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("VM and Container Storage")
-                        .font(.headline)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
-                    Text("Images, containers, volumes and VM disks from Docker, Colima, Lima, OrbStack, UTM and minikube")
-                        .font(.caption)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                }
-
-                Spacer()
-
-                Menu {
-                    ForEach(VMSortOption.allCases, id: \.self) { option in
-                        Button {
-                            vmSortOption = option
-                        } label: {
-                            Label(option.title, systemImage: option.systemImage)
-                        }
-                    }
-                } label: {
-                    Label(vmSortOption.title, systemImage: "arrow.up.arrow.down")
-                        .font(.caption)
-                }
-                .controlSize(.small)
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Sort rows by size, name or status")
-
-                if let total = inventory?.totalBytes, total > 0 {
-                    Text("\(formatBytes(total)) on disk")
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                }
-
-                Button(action: scan) {
-                    HStack(spacing: 6) {
-                        if isScanning {
-                            ProgressView()
-                                .scaleEffect(0.8)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        Text(isScanning ? "Scanning..." : "Scan")
-                    }
-                }
-                .disabled(isScanning)
-                .controlSize(.small)
-                .buttonStyle(.plain)
-                .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 14)
-                .controlGroup(Capsule(style: .continuous), level: .primary)
-                .help("List VM and container storage")
-            }
-
-            if let inventory {
-                if inventory.groups.isEmpty {
-                    Text("No VM or container tools detected")
-                        .font(.caption)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                        .italic()
-                } else {
-                    ForEach(inventory.groups) { group in
-                        if group.items.isEmpty {
-                            if let note = group.note {
-                                Text("\(group.tool): \(note)")
-                                    .font(.caption)
-                                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                                    .italic()
-                            }
-                        } else {
-                            VMContainerGroupView(group: group) {
-                                Task { scanInBackground() }
-                            }
-                        }
-                    }
-                }
-            } else if isScanning {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .scaleEffect(0.7)
-                    Text("Scanning runtimes...")
-                        .font(.caption)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                }
-            } else {
-                Text("Scan to list images, containers, volumes and VMs")
-                    .font(.caption)
-                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                    .italic()
-            }
-        }
-        .padding()
-        .background(ThemeColors.shared(for: colorScheme).primaryText.opacity(0.05))
-        .cornerRadius(10)
-        .task {
-            if inventory == nil {
-                scan()
-            }
-        }
-    }
-
-    private func scan() {
-        guard !isScanning else { return }
-        isScanning = true
-        scanInBackground()
-    }
-
-    private func scanInBackground() {
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = VMContainerScanner.scan()
-            DispatchQueue.main.async {
-                self.inventory = result
-                self.isScanning = false
-                self.lastScan = Date()
-                if !result.groups.isEmpty {
-                    GlobalConsoleManager.shared.appendOutput("✓ Scanned VM and container runtimes (\(result.groups.count) tool\(result.groups.count == 1 ? "" : "s") detected)\n", source: CurrentPage.development.title)
-                }
-            }
-        }
-    }
-}
-
-private struct VMContainerGroupView: View {
+/// One runtime's collapsible section in the Development list.
+struct VMContainerGroupView: View {
     @Environment(\.colorScheme) var colorScheme
     let group: VMContainerGroup
+    let sortOption: DevSortOption
+    let isCollapsed: Bool
+    let onToggle: () -> Void
     let onItemDeleted: () -> Void
-    @AppStorage("settings.development.vmSortOption") private var vmSortOption: VMSortOption = .size
 
-    /// Sorting for VM and container rows within each group.
+    private var sectionTitle: String { VMContainerPresentation.sectionTitle(for: group) }
+
     private func sortedItems(_ items: [VMContainerGroup.Item]) -> [VMContainerGroup.Item] {
-        items.sorted { left, right in
-            switch vmSortOption {
-            case .size:
-                if left.sizeBytes != right.sizeBytes { return left.sizeBytes > right.sizeBytes }
-            case .name:
-                return left.name.localizedCaseInsensitiveCompare(right.name) == .orderedAscending
-            case .status:
-                // Running first, then rest alphabetically.
-                if left.isRunning != right.isRunning { return left.isRunning }
-                return left.name.localizedCaseInsensitiveCompare(right.name) == .orderedAscending
-            }
-            return left.name.localizedCaseInsensitiveCompare(right.name) == .orderedAscending
-        }
+        VMContainerPresentation.sortedItems(items, by: sortOption)
     }
-    @State private var isCollapsed = false
 
     var body: some View {
         GroupBox {
@@ -195,10 +46,17 @@ private struct VMContainerGroupView: View {
                         }
                     }
 
-                    Text("Deleting a VM disk or volume is irreversible and removes everything inside it. Cleaning docker from inside a VM does not shrink the VM disk file.")
-                        .font(.caption2)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if group.items.isEmpty, let note = group.note {
+                        Text(note)
+                            .font(.caption)
+                            .italic()
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    } else if !group.items.isEmpty {
+                        Text("Deleting a VM disk or volume is irreversible and removes everything inside it. Cleaning docker from inside a VM does not shrink the VM disk file.")
+                            .font(.caption2)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .padding(.vertical, 4)
                 .transition(.opacity)
@@ -206,19 +64,16 @@ private struct VMContainerGroupView: View {
         }
         .groupBoxStyle(.collapsible(
             icon: group.toolIcon,
-            title: group.tool,
+            title: sectionTitle,
             count: group.items.count,
             isCollapsed: isCollapsed,
-            onToggle: {
-                isCollapsed.toggle()
-            }
+            onToggle: onToggle
         ))
     }
 }
 
 private struct VMContainerItemRow: View {
     @Environment(\.colorScheme) var colorScheme
-    @ObservedObject private var consoleManager = GlobalConsoleManager.shared
     let item: VMContainerGroup.Item
     let onDeleted: () -> Void
     @State private var confirming = false
