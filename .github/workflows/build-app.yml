@@ -20,6 +20,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Select Xcode 26
+        # The app builds against macOS 26 SwiftUI APIs (glassEffect etc.);
+        # the image default (16.4) only ships the macOS 15.5 SDK.
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+
       - name: Cache SwiftPM dependencies
         # Keyed on the lockfile only: package downloads and checkouts are
         # reusable across unrelated source changes, but a dependency bump

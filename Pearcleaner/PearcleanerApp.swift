@@ -24,6 +24,8 @@ struct PearcleanerApp: App {
         //MARK: GUI or CLI launch mode.
         handleLaunchMode()
 
+        // Skip disk scans when the process only exists to host XCTest runs
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         //MARK: Initialize password request handler for SUDO_ASKPASS IPC
         _ = PasswordRequestHandler.shared
 
