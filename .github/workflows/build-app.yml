@@ -36,8 +36,6 @@ jobs:
             $RUNNER_TEMP/derived/SourcePackages
 
       - name: Resolve SwiftPM dependencies
-        # -derivedDataPath needs -scheme or xcodebuild exits 64; resolve into
-        # the same derived data the build uses so the cache hits.
         run: xcodebuild -project Pearcleaner.xcodeproj -scheme "Pearcleaner Release" -resolvePackageDependencies -derivedDataPath "$RUNNER_TEMP/derived"
 
       - name: Build Release app
