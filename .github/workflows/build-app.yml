@@ -15,15 +15,10 @@ concurrency:
 jobs:
   build:
     name: Build and attach DMG to latest release
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
-      - name: Select Xcode 26
-        # The app builds against macOS 26 SwiftUI APIs (glassEffect etc.);
-        # the image default (16.4) only ships the macOS 15.5 SDK.
-        run: sudo xcode-select -s /Applications/Xcode_26.3.app
 
       - name: Cache SwiftPM dependencies
         # Keyed on the lockfile only: package downloads and checkouts are
