@@ -70,6 +70,13 @@
 			remoteGlobalIDString = C78121622BC892A000BE06BD;
 			remoteInfo = FinderOpen;
 		};
+		C7TEST0082C00000000000008 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C77B8FF82AF18E2E009CC655 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C77B8FFF2AF18E2E009CC655;
+			remoteInfo = Pearcleaner;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -139,6 +146,7 @@
 		C7DD0000ADE00000300000005 /* VMContainerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VMContainerView.swift; sourceTree = "<group>"; };
 		C7DD0000ADE00000400000007 /* DevPathCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevPathCatalog.swift; sourceTree = "<group>"; };
 		C77B90002AF18E2E009CC655 /* Pearcleaner.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Pearcleaner.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C7TEST0012C00000000000001 /* PearcleanerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PearcleanerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C77B90032AF18E2E009CC655 /* PearcleanerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PearcleanerApp.swift; sourceTree = "<group>"; };
 		C77B90142AF18E7C009CC655 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		C77B90152AF19377009CC655 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
@@ -217,6 +225,7 @@
 		C7C693FC2E9D74D50081CF25 /* AppsUpdaterView */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = AppsUpdaterView; sourceTree = "<group>"; };
 		C7E1A5B22F0C3D1100B4A771 /* SpaceLens */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = SpaceLens; sourceTree = "<group>"; };
 		C7E1A5B32F0C3D1200B4A771 /* SpaceLens */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = SpaceLens; sourceTree = "<group>"; };
+		C7TEST0022C00000000000002 /* PearcleanerTests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = PearcleanerTests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -240,6 +249,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		C78121602BC892A000BE06BD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C7TEST0032C00000000000003 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -326,6 +342,7 @@
 				C77B90022AF18E2E009CC655 /* Pearcleaner */,
 				C72893102AFD51EA00C8C1CD /* PearcleanerSentinel */,
 				C78121642BC892A000BE06BD /* FinderOpen */,
+				C7TEST0022C00000000000002 /* PearcleanerTests */,
 				C77B90012AF18E2E009CC655 /* Products */,
 				C72893162AFD531500C8C1CD /* Frameworks */,
 			);
@@ -337,6 +354,7 @@
 				C77B90002AF18E2E009CC655 /* Pearcleaner.app */,
 				C728930F2AFD51EA00C8C1CD /* PearcleanerSentinel */,
 				C78121632BC892A000BE06BD /* FinderOpen.appex */,
+				C7TEST0012C00000000000001 /* PearcleanerTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -476,6 +494,29 @@
 			productReference = C78121632BC892A000BE06BD /* FinderOpen.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		C7TEST0042C00000000000004 /* PearcleanerTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C7TEST00A2C0000000000000A /* Build configuration list for PBXNativeTarget "PearcleanerTests" */;
+			buildPhases = (
+				C7TEST0052C00000000000005 /* Sources */,
+				C7TEST0032C00000000000003 /* Frameworks */,
+				C7TEST0062C00000000000006 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C7TEST0072C00000000000007 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				C7TEST0022C00000000000002 /* PearcleanerTests */,
+			);
+			name = PearcleanerTests;
+			packageProductDependencies = (
+			);
+			productName = PearcleanerTests;
+			productReference = C7TEST0012C00000000000001 /* PearcleanerTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -486,6 +527,9 @@
 				LastSwiftUpdateCheck = 1620;
 				LastUpgradeCheck = 2600;
 				TargetAttributes = {
+					C7TEST0042C00000000000004 = {
+						CreatedOnToolsVersion = 27.2;
+					};
 					C728930E2AFD51EA00C8C1CD = {
 						CreatedOnToolsVersion = 15.0.1;
 					};
@@ -537,6 +581,7 @@
 				C77B8FFF2AF18E2E009CC655 /* Pearcleaner */,
 				C728930E2AFD51EA00C8C1CD /* PearcleanerSentinel */,
 				C78121622BC892A000BE06BD /* FinderOpen */,
+				C7TEST0042C00000000000004 /* PearcleanerTests */,
 			);
 		};
 /* End PBXProject section */
@@ -559,6 +604,13 @@
 			files = (
 				C7149E792E68DE7E00A15356 /* Localizable.xcstrings in Resources */,
 				C7A6DBF12C9DD27200CFA042 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C7TEST0062C00000000000006 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -646,6 +698,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C7TEST0052C00000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -654,8 +713,63 @@
 			target = C78121622BC892A000BE06BD /* FinderOpen */;
 			targetProxy = C78121692BC892A000BE06BD /* PBXContainerItemProxy */;
 		};
+		C7TEST0072C00000000000007 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C77B8FFF2AF18E2E009CC655 /* Pearcleaner */;
+			targetProxy = C7TEST0082C00000000000008 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
+		C7TEST00B2C0000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0;
+				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Pearcleaner/Logic/AppsUpdater/PrivateFrameworks/CommerceKit/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/Pearcleaner/Logic/AppsUpdater/PrivateFrameworks/StoreFoundation/module.modulemap";
+				PRODUCT_BUNDLE_IDENTIFIER = com.alienator88.PearcleanerTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pearcleaner.app/Contents/MacOS/Pearcleaner";
+			};
+			name = Debug;
+		};
+		C7TEST00C2C0000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0;
+				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Pearcleaner/Logic/AppsUpdater/PrivateFrameworks/CommerceKit/module.modulemap -Xcc -fmodule-map-file=$(SRCROOT)/Pearcleaner/Logic/AppsUpdater/PrivateFrameworks/StoreFoundation/module.modulemap";
+				PRODUCT_BUNDLE_IDENTIFIER = com.alienator88.PearcleanerTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pearcleaner.app/Contents/MacOS/Pearcleaner";
+			};
+			name = Release;
+		};
 /* Begin XCBuildConfiguration section */
 		C72893142AFD51EA00C8C1CD /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -1063,6 +1177,15 @@
 			buildConfigurations = (
 				C77B90102AF18E2F009CC655 /* Debug */,
 				C77B90112AF18E2F009CC655 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C7TEST00A2C0000000000000A /* Build configuration list for PBXNativeTarget "PearcleanerTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C7TEST00B2C0000000000000B /* Debug */,
+				C7TEST00C2C0000000000000C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
