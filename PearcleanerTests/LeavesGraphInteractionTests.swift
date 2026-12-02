@@ -80,22 +80,31 @@ final class LeavesGraphInteractionTests: XCTestCase {
         XCTAssertEqual(harness.label(menu), "Name")
 
         func pick(_ option: String) throws {
-            guard let m = menuWithLabel() else {
-                throw XCTSkip("sort menu vanished")
-            }
-            let before = harness.label(m)
-            harness.openMenuAndPick(m, itemLabel: option)
-            // Wait for the label to flip.
-            let deadline = Date().addingTimeInterval(4.0)
-            var now = before
-            while Date() < deadline {
-                harness.spinLoop(0.2)
-                if let m2 = menuWithLabel() {
-                    now = harness.label(m2)
-                    if now != before { break }
+            // Menu tracking can silently drop an open under suite load, so
+            // retry the pick until the label actually flips.
+            var attempts = 0
+            while true {
+                guard let m = menuWithLabel() else {
+                    throw XCTSkip("sort menu vanished")
+                }
+                let before = harness.label(m)
+                harness.openMenuAndPick(m, itemLabel: option)
+                let deadline = Date().addingTimeInterval(4.0)
+                var now = before
+                while Date() < deadline {
+                    harness.spinLoop(0.2)
+                    if let m2 = menuWithLabel() {
+                        now = harness.label(m2)
+                        if now != before { break }
+                    }
+                }
+                if now == option { return }
+                attempts += 1
+                if attempts >= 3 {
+                    XCTAssertEqual(now, option)
+                    return
                 }
             }
-            XCTAssertEqual(now, option)
         }
 
         // One pick is enough: rendering the Menu already executes the
