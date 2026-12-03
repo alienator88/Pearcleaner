@@ -111,9 +111,20 @@ enum DevPathCatalog {
             DevPathEntry("~/Library/Logs/AndroidStudio/", .logs),
             DevPathEntry("~/Library/Caches/Google/AndroidStudio*/", .cache)
         ]),
+        DevEnvironment(name: "Ansible", entries: [
+            DevPathEntry("~/.ansible/tmp/", .cache),
+            DevPathEntry("~/.ansible/collections/", .packages),
+            DevPathEntry("~/.cache/ansible-compat/", .cache),
+            DevPathEntry("~/.cache/ansible-lint/", .cache),
+            DevPathEntry("~/.cache/molecule/", .cache)
+        ]),
         DevEnvironment(name: "Bazel", entries: [
             DevPathEntry("~/.cache/bazel/", .cache),
             DevPathEntry("~/.bazelcache/", .cache)
+        ]),
+        DevEnvironment(name: "Bun", entries: [
+            DevPathEntry("~/Library/Caches/bun/", .cache),
+            DevPathEntry("~/.bun/install/cache/", .cache)
         ]),
         DevEnvironment(name: "Cargo", entries: [
             DevPathEntry("~/.cargo/registry/", .packages),
@@ -126,6 +137,11 @@ enum DevPathCatalog {
         DevEnvironment(name: "CocoaPods", entries: [
             DevPathEntry("~/Library/Caches/CocoaPods/", .cache),
             DevPathEntry("~/.cocoapods/repos/", .packages)
+        ]),
+        DevEnvironment(name: "Colima", entries: [
+            DevPathEntry("~/.colima/_store/", .cache),
+            DevPathEntry("~/.colima/_templates/", .cache),
+            DevPathEntry("~/.colima/_lima/", .vmDisks)
         ]),
         DevEnvironment(name: "Composer", entries: [
             DevPathEntry("~/.composer/cache/", .cache)
@@ -158,8 +174,7 @@ enum DevPathCatalog {
         DevEnvironment(name: "Docker", entries: [
             DevPathEntry("~/.docker/cli-plugins/", .packages),
             DevPathEntry("~/.docker/buildx/", .cache),
-            DevPathEntry("~/.colima/_store/", .cache),
-            DevPathEntry("~/.colima/_templates/", .cache)
+            DevPathEntry("~/.docker/contexts/", .cache)
         ]),
         DevEnvironment(name: "Docker Desktop", entries: [
             DevPathEntry("~/Library/Containers/com.docker.docker/Data/log/", .logs),
@@ -181,6 +196,10 @@ enum DevPathCatalog {
         DevEnvironment(name: "Go", entries: [
             DevPathEntry("~/Library/Caches/go-build/", .cache),
             DevPathEntry("~/go/pkg/mod/", .packages)
+        ]),
+        DevEnvironment(name: "GitHub CLI", entries: [
+            DevPathEntry("~/.cache/gh/", .cache),
+            DevPathEntry("~/Library/Caches/gh/", .cache)
         ]),
         DevEnvironment(name: "Godot", entries: [
             DevPathEntry("~/Library/Caches/Godot/", .cache),
@@ -204,12 +223,19 @@ enum DevPathCatalog {
             DevPathEntry("~/Library/Caches/JetBrains/", .cache),
             DevPathEntry("~/Library/Logs/JetBrains/", .logs)
         ]),
+        DevEnvironment(name: "Jadx", entries: [
+            DevPathEntry("~/Library/Caches/io.github.skylot.jadx/", .cache)
+        ]),
         DevEnvironment(name: "JetBrains Toolbox", entries: [
             DevPathEntry("~/Library/Caches/JetBrains/Toolbox/", .cache),
             DevPathEntry("~/Library/Logs/JetBrains/Toolbox/", .logs)
         ]),
         DevEnvironment(name: "Julia", entries: [
             DevPathEntry("~/.julia/compiled/", .cache)
+        ]),
+        DevEnvironment(name: "LLVM", entries: [
+            DevPathEntry("~/.cache/clang/", .cache),
+            DevPathEntry("~/Library/Developer/Toolchains/", .toolchains)
         ]),
         DevEnvironment(name: "LLM Models", entries: [
             DevPathEntry("~/.ollama/models/", .packages),
@@ -220,6 +246,11 @@ enum DevPathCatalog {
         ]),
         DevEnvironment(name: "Mise", entries: [
             DevPathEntry("~/.cache/mise/", .cache)
+        ]),
+        DevEnvironment(name: "Neovim", entries: [
+            DevPathEntry("~/.cache/nvim/", .cache),
+            DevPathEntry("~/.local/share/nvim/", .sessions),
+            DevPathEntry("~/.local/state/nvim/", .logs)
         ]),
         DevEnvironment(name: "Nix", entries: [
             DevPathEntry("~/.cache/nix/", .cache)
@@ -247,11 +278,19 @@ enum DevPathCatalog {
             DevPathEntry("~/.cache/puppeteer/", .packages)
         ]),
         DevEnvironment(name: "Pip", entries: [
-            DevPathEntry("~/Library/Caches/pip/", .cache)
+            DevPathEntry("~/Library/Caches/pip/", .cache),
+            DevPathEntry("~/.cache/pip/", .cache)
+        ]),
+        DevEnvironment(name: "Pipx", entries: [
+            DevPathEntry("~/Library/Caches/pipx/", .cache),
+            DevPathEntry("~/.local/pipx/cache/", .cache)
         ]),
         DevEnvironment(name: "Poetry", entries: [
             DevPathEntry("~/Library/Caches/pypoetry/", .cache),
             DevPathEntry("~/Library/Application Support/pypoetry/", .cache)
+        ]),
+        DevEnvironment(name: "PowerShell", entries: [
+            DevPathEntry("~/.cache/powershell/", .cache)
         ]),
         DevEnvironment(name: "Pre-commit", entries: [
             DevPathEntry("~/Library/Caches/pre-commit/", .cache),
@@ -290,6 +329,18 @@ enum DevPathCatalog {
         DevEnvironment(name: "Terraform", entries: [
             DevPathEntry("~/.terraform.d/plugin-cache/", .cache),
             DevPathEntry("~/Library/Caches/terraform/", .cache)
+        ]),
+        DevEnvironment(name: "Terragrunt", entries: [
+            DevPathEntry("~/Library/Caches/terragrunt/", .cache)
+        ]),
+        DevEnvironment(name: "Tflint", entries: [
+            DevPathEntry("~/Library/Caches/tflint/", .cache)
+        ]),
+        DevEnvironment(name: "Tree-sitter", entries: [
+            DevPathEntry("~/.cache/tree-sitter/", .cache)
+        ]),
+        DevEnvironment(name: "TypeScript", entries: [
+            DevPathEntry("~/Library/Caches/typescript/", .cache)
         ]),
         DevEnvironment(name: "Toolchains", entries: [
             DevPathEntry("~/.rustup/toolchains/", .toolchains),
@@ -344,6 +395,9 @@ enum DevPathCatalog {
             DevPathEntry("~/.cache/yarn/", .cache),
             DevPathEntry("~/.yarn-cache/", .cache),
             DevPathEntry("~/.yarn/global/", .packages)
+        ]),
+        DevEnvironment(name: "yt-dlp", entries: [
+            DevPathEntry("~/.cache/yt-dlp/", .cache)
         ]),
         DevEnvironment(name: "Zed", entries: [
             DevPathEntry("~/Library/Caches/Zed/", .cache),
