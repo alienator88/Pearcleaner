@@ -29,6 +29,7 @@
 		C770B6ED2E78DF9D005A0ABD /* Glass.icon in Resources */ = {isa = PBXBuildFile; fileRef = C770B6EC2E78DF9D005A0ABD /* Glass.icon */; };
 		C770D7DB2CE7C9AD00B3492A /* DevelopmentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C770D7DA2CE7C9A100B3492A /* DevelopmentView.swift */; };
 		C7DD000BDE00000100000002 /* DevEnvProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DD000ADE00000100000001 /* DevEnvProcess.swift */; };
+		C7DD000BDE00000100000009 /* DevEnvModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DD000ADE00000100000008 /* DevEnvModels.swift */; };
 		C7DD000BDE00000200000004 /* VMContainerInventory.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DD0000ADE00000200000003 /* VMContainerInventory.swift */; };
 		C7DD000BDE00000A00000019 /* VMContainerPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DD0000ADE00000800000014 /* VMContainerPresentation.swift */; };
 		C7DD000BDE00000300000006 /* VMContainerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DD0000ADE00000300000005 /* VMContainerView.swift */; };
@@ -147,6 +148,7 @@
 		C770B6EC2E78DF9D005A0ABD /* Glass.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Glass.icon; sourceTree = "<group>"; };
 		C770D7DA2CE7C9A100B3492A /* DevelopmentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevelopmentView.swift; sourceTree = "<group>"; };
 		C7DD000ADE00000100000001 /* DevEnvProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevEnvProcess.swift; sourceTree = "<group>"; };
+		C7DD000ADE00000100000008 /* DevEnvModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevEnvModels.swift; sourceTree = "<group>"; };
 		C7DD0000ADE00000200000003 /* VMContainerInventory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VMContainerInventory.swift; sourceTree = "<group>"; };
 		C7DD0000ADE00000800000014 /* VMContainerPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VMContainerPresentation.swift; sourceTree = "<group>"; };
 		C7DD0000ADE00000300000005 /* VMContainerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VMContainerView.swift; sourceTree = "<group>"; };
@@ -301,6 +303,7 @@
 				C72FDCB82D6D088A00DE7D56 /* UndoManager.swift */,
 				C7F539372AF60865007DF1B2 /* Utilities.swift */,
 				C7DD000ADE00000100000001 /* DevEnvProcess.swift */,
+				C7DD000ADE00000100000008 /* DevEnvModels.swift */,
 				C7DD0000ADE00000200000003 /* VMContainerInventory.swift */,
 				C7DD0000ADE00000800000014 /* VMContainerPresentation.swift */,
 				C7C693E92E9D73DD0081CF25 /* AppsUpdater */,
@@ -682,6 +685,7 @@
 				C78D7B212D556F1A003DD49F /* AppPathsFetch.swift in Sources */,
 				C770D7DB2CE7C9AD00B3492A /* DevelopmentView.swift in Sources */,
 				C7DD000BDE00000100000002 /* DevEnvProcess.swift in Sources */,
+				C7DD000BDE00000100000009 /* DevEnvModels.swift in Sources */,
 				C7DD000BDE00000200000004 /* VMContainerInventory.swift in Sources */,
 				C7DD000BDE00000A00000019 /* VMContainerPresentation.swift in Sources */,
 				C7DD000BDE00000300000006 /* VMContainerView.swift in Sources */,

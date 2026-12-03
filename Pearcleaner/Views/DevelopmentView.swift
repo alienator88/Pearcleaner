@@ -7,12 +7,6 @@
 import SwiftUI
 import AlinFoundation
 
-struct PathEnv: Identifiable, Hashable, Equatable {
-    let id = UUID()
-    let name: String
-    let paths: [String]
-}
-
 struct EnvironmentCleanerView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var devEngine: DevEnvAnalysisEngine
@@ -25,23 +19,21 @@ struct EnvironmentCleanerView: View {
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
     @AppStorage("settings.development.sortOption") private var devSortOption: DevSortOption = .name
     @State private var vmGroupsByTool: [String: [VMContainerGroup]] = [:]
-    @State private var expandedVMTools: Set<String> = []
     @State private var vmScanActive = false
 
     // MARK: - Data from the engine
 
-    /// Environment groups with measured entries, sorted by the selected rule.
+    /// Environment groups with measured entries.
     private var analyzedEnvironments: [DevEnvironmentAnalysis] {
         devEngine.environmentNames
             .compactMap { devEngine.results[$0] }
             .filter { env in env.entries.contains { $0.exists } }
-            .sorted(by: compareEnvironments)
     }
 
     /// Group-level sort: the same rule the rows use, applied to each
-    /// environment's aggregate. Size sorts the biggest artifacts first,
+    /// section's aggregate. Size sorts the biggest artifacts first,
     /// name/folder sort alphabetically, age sorts the oldest first.
-    private func compareEnvironments(_ lhs: DevEnvironmentAnalysis, _ rhs: DevEnvironmentAnalysis) -> Bool {
+    private func compareSections(_ lhs: VMContainerPresentation.MergedSection, _ rhs: VMContainerPresentation.MergedSection) -> Bool {
         switch devSortOption {
         case .size:
             if lhs.totalSize != rhs.totalSize { return lhs.totalSize > rhs.totalSize }
@@ -55,8 +47,8 @@ struct EnvironmentCleanerView: View {
         return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
     }
 
-    /// Row-level sort inside one environment group. Bigger and older first
-    /// where relevant, path as the stable tie breaker.
+    /// Path-row sort inside one section. Bigger and older first where
+    /// relevant, path as the stable tie breaker.
     private func sortedEntries(_ entries: [DevPathAnalysis]) -> [DevPathAnalysis] {
         entries.sorted { left, right in
             switch devSortOption {
@@ -84,11 +76,47 @@ struct EnvironmentCleanerView: View {
         return entries.filter { $0.rawPath.localizedCaseInsensitiveContains(searchText) }
     }
 
+    /// Search trimmed of whitespace; blank never filters.
+    private var searchIsActive: Bool {
+        !searchText.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     /// Paths of one environment as the selection toolbar and env menu see them.
     private func availablePaths(for environment: DevEnvironmentAnalysis) -> [String] {
         filteredEntries(environment.entries).map(\.rawPath)
     }
 
+    /// Name selected in the toolbar environment menu; "All" keeps the
+    /// whole merged list.
+    private var selectedName: String {
+        appState.selectedEnvironment?.name ?? "All"
+    }
+
+    /// Sections the list renders for the current selection: catalog paths
+    /// merged with the tool's VM/container entities by name, filtered by
+    /// search and sorted by the shared rule.
+    private var displayedSections: [VMContainerPresentation.MergedSection] {
+        let loadingTools = vmScanActive
+            ? VMContainerScanner.toolKeys.filter { vmGroupsByTool[$0] == nil }
+            : []
+        let environments: [DevEnvironmentAnalysis]
+        var groupsByTool = vmGroupsByTool
+        if selectedName == "All" {
+            environments = analyzedEnvironments
+        } else {
+            // One tool's section only: its catalog entries plus its entities.
+            environments = devEngine.results[selectedName].map { [$0] } ?? []
+            groupsByTool = vmGroupsByTool[selectedName].map { [selectedName: $0] } ?? [:]
+        }
+        let merged = VMContainerPresentation.mergedSections(
+            environments: environments,
+            groupsByTool: groupsByTool,
+            loadingTools: selectedName == "All" ? loadingTools : []
+        )
+        let search = searchText.trimmingCharacters(in: .whitespaces)
+        return VMContainerPresentation.filteredSections(merged, search: search)
+            .sorted { compareSections($0, $1) }
+    }
 
     private func refreshVMScan() {
         guard !vmScanActive else { return }
@@ -107,79 +135,80 @@ struct EnvironmentCleanerView: View {
         )
     }
 
-    /// VM and container sections in the shared list. Each tool gets its own
-    /// collapsible GroupBox; tools that have not reported yet show a loading
-    /// header while the scan runs.
-    @ViewBuilder
-    private func vmRuntimeSections() -> some View {
-        let search = searchText.trimmingCharacters(in: .whitespaces)
+    /// One merged section's collapsible box: path rows first, then the
+    /// tool's VM/container entity groups, one header, one aggregate size.
+    private func mergedSectionBox(_ section: VMContainerPresentation.MergedSection) -> some View {
+        let isCollapsed = collapsedCategories.contains(section.name)
+        let sectionEntries = sortedEntries(section.entries)
 
-        ForEach(VMContainerScanner.toolKeys, id: \.self) { tool in
-            if let groups = vmGroupsByTool[tool] {
-                ForEach(groups) { group in
-                    let items = VMContainerPresentation.filteredVMItems(group.items, search: search)
-                    if let renderGroup = VMContainerPresentation.shouldRenderGroup(
-                        group: group,
-                        filteredItems: items,
-                        searchIsEmpty: search.isEmpty
-                    ) {
-                        VMContainerGroupView(
-                            group: VMContainerPresentation.displayGroup(for: renderGroup, filteredItems: items),
-                            sortOption: devSortOption,
-                            isCollapsed: !expandedVMTools.contains(tool),
-                            onToggle: { toggleVMTool(tool) },
-                            onItemDeleted: { refreshVMScan() }
-                        )
+        return GroupBox {
+            if !isCollapsed {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(sectionEntries) { entry in
+                        PathRowView(
+                            entry: entry,
+                            isSelected: Binding(
+                                get: { selectedPaths.contains(entry.rawPath) },
+                                set: { isSelected in
+                                    if isSelected {
+                                        selectedPaths.insert(entry.rawPath)
+                                    } else {
+                                        selectedPaths.remove(entry.rawPath)
+                                    }
+                                }
+                            )
+                        ) {
+                            refreshPaths(force: true)
+                            selectedPaths.remove(entry.rawPath)
+                        }
+                        .transition(.opacity.combined(with: .slide))
+                    }
+
+                    ForEach(section.groups) { group in
+                        VMContainerGroupContentView(group: group, sortOption: devSortOption) {
+                            refreshVMScan()
+                        }
+                    }
+
+                    if section.isVMLoading {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .scaleEffect(0.7)
+                            Text("Scanning VM and container runtimes...")
+                                .font(.caption)
+                                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                        }
+                        .padding(.vertical, 4)
                     }
                 }
-            } else if vmScanActive {
-                GroupBox {}
-                    .groupBoxStyle(.collapsible(
-                        icon: "cube.transparent",
-                        title: tool,
-                        count: 0,
-                        isCollapsed: true,
-                        isLoading: true,
-                        onToggle: {}
-                    ))
             }
         }
-
-        if vmScanActive {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .scaleEffect(0.7)
-                Text("Scanning VM and container runtimes...")
-                    .font(.caption)
-                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+        .groupBoxStyle(.collapsible(
+            icon: section.icon,
+            title: section.name,
+            count: section.rowCount,
+            isCollapsed: isCollapsed,
+            isLoading: section.isVMLoading && section.rowCount == 0,
+            onToggle: {
+                if isCollapsed {
+                    collapsedCategories.remove(section.name)
+                } else {
+                    collapsedCategories.insert(section.name)
+                }
             }
-            .padding(.vertical, 6)
+        ))
+        .overlay(alignment: .trailing) {
+            Text(verbatim: formatBytes(section.totalSize))
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                .padding(.trailing, 8)
         }
     }
 
-    private func toggleVMTool(_ tool: String) {
-        if expandedVMTools.contains(tool) {
-            expandedVMTools.remove(tool)
-        } else {
-            expandedVMTools.insert(tool)
-        }
-    }
-
-    /// Sum of the displayed rows' sizes, for the group header.
-    private func groupSize(_ environment: DevEnvironmentAnalysis) -> String {
-        let total = filteredEntries(environment.entries).map(\.sizeBytes).reduce(0, +)
-        return formatByte(size: total).human
-    }
-
-    /// Row count in the selected environment ("All" = every group's rows).
+    /// Row count across the rendered sections ("All" = every section's rows).
     private var displayedRowCount: Int {
-        if let selected = selectedEnvironmentAnalysis {
-            if selected.name == "All" {
-                return analyzedEnvironments.reduce(0) { $0 + filteredEntries($1.entries).count }
-            }
-            return filteredEntries(selected.entries).count
-        }
-        return 0
+        displayedSections.reduce(0) { $0 + $1.rowCount }
     }
 
     /// The environment selected in the toolbar menu, resolved against engine
@@ -247,145 +276,59 @@ struct EnvironmentCleanerView: View {
             .controlGroup(Capsule(style: .continuous), level: .primary)
             .padding(.top, 5)
 
-            // VM and container runtimes stream into the shared list below,
-            // grouped by tool and collapsed by default
-
             if appState.selectedEnvironment != nil {
                 statsHeader
 
-                if let selectedEnvironment = selectedEnvironmentAnalysis {
-                    let workspaceIDEs = ["VS Code", "Cursor", "Zed"]
-                    let packageManagers = ["Pip"]
+                let workspaceIDEs = ["VS Code", "Cursor", "Zed"]
+                let packageManagers = ["Pip"]
 
-                    if workspaceIDEs.contains(selectedEnvironment.name) {
-                        WorkspaceStorageCleanerView(ideName: selectedEnvironment.name)
-                            .id(selectedEnvironment.name)
-                            .padding(.bottom, 10)
-                    } else if packageManagers.contains(selectedEnvironment.name) {
-                        PipPackageCleanerView()
-                            .id(selectedEnvironment.name)
-                            .padding(.bottom, 10)
-                    }
+                if workspaceIDEs.contains(selectedName) {
+                    WorkspaceStorageCleanerView(ideName: selectedName)
+                        .id(selectedName)
+                        .padding(.bottom, 10)
+                } else if packageManagers.contains(selectedName) {
+                    PipPackageCleanerView()
+                        .id(selectedName)
+                        .padding(.bottom, 10)
+                }
 
-                    if vmScanActive {
-                        Text("Loading...")
-                            .font(.caption)
-                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                    }
-
-                    ScrollView {
-                        LazyVStack(spacing: 10) {
-                            if selectedEnvironment.name == "All" {
-                                // Show categorized view for "All" environment
-                                ForEach(analyzedEnvironments, id: \.name) { environment in
-                                    let environmentEntries = sortedEntries(filteredEntries(environment.entries))
-
-                                    if !environmentEntries.isEmpty {
-                                        let isCollapsed = collapsedCategories.contains(environment.name)
-
-                                        GroupBox {
-                                            if !isCollapsed {
-                                                ForEach(environmentEntries) { entry in
-                                                    PathRowView(
-                                                        entry: entry,
-                                                        isSelected: Binding(
-                                                            get: { selectedPaths.contains(entry.rawPath) },
-                                                            set: { isSelected in
-                                                                if isSelected {
-                                                                    selectedPaths.insert(entry.rawPath)
-                                                                } else {
-                                                                    selectedPaths.remove(entry.rawPath)
-                                                                }
-                                                            }
-                                                        )
-                                                    ) {
-                                                        refreshPaths(force: true)
-                                                                    selectedPaths.remove(entry.rawPath)
-                                                    }
-                                                    .transition(.opacity.combined(with: .slide))
-                                                }
-                                            }
-                                        }
-                                        .groupBoxStyle(.collapsible(
-                                            title: environment.name,
-                                            count: environmentEntries.count,
-                                            isCollapsed: isCollapsed,
-                                            onToggle: {
-                                                if isCollapsed {
-                                                    collapsedCategories.remove(environment.name)
-                                                } else {
-                                                    collapsedCategories.insert(environment.name)
-                                                }
-                                            }
-                                        ))
-                                        .overlay(alignment: .trailing) {
-                                            Text(verbatim: groupSize(environment))
-                                                .font(.caption)
-                                                .monospacedDigit()
-                                                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                                                .padding(.trailing, 8)
-                                        }
-                                    }
-                                }
-
-                                if devEngine.isRunning && analyzedEnvironments.isEmpty {
-                                    GroupBox {
-                                        HStack(spacing: 8) {
-                                                            ProgressView()
-                                            Text("Analyzing dev environments...")
-                                                .font(.callout)
-                                                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                                        }
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 20)
-                                    }
-                                }
-                            } else {
-                                // Show regular path list for specific environments
-                                ForEach(sortedEntries(filteredEntries(selectedEnvironment.entries))) { entry in
-                                    PathRowView(
-                                        entry: entry,
-                                        isSelected: Binding(
-                                            get: { selectedPaths.contains(entry.rawPath) },
-                                            set: { isSelected in
-                                                if isSelected {
-                                                    selectedPaths.insert(entry.rawPath)
-                                                                } else {
-                                                                    selectedPaths.remove(entry.rawPath)
-                                                                }
-                                                            }
-                                                        )
-                                    ) {
-                                        refreshPaths(force: true)
-                                        selectedPaths.remove(entry.rawPath)
-                                    }
-                                }
-                            }
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(displayedSections) { section in
+                            mergedSectionBox(section)
                         }
 
-                        vmRuntimeSections()
+                        if devEngine.isRunning && analyzedEnvironments.isEmpty {
+                            GroupBox {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text("Analyzing dev environments...")
+                                        .font(.callout)
+                                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 20)
+                            }
+                        } else if displayedSections.isEmpty && searchIsActive {
+                            Text("No results found for \(searchText)")
+                                .font(.callout)
+                                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 20)
+                        } else if displayedSections.isEmpty && vmScanActive {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                    .scaleEffect(0.7)
+                                Text("Scanning VM and container runtimes...")
+                                    .font(.caption)
+                                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 20)
+                        }
                     }
-                    .scrollIndicators(scrollIndicators ? .automatic : .never)
-                } else if devEngine.isRunning {
-                    VStack(alignment: .center) {
-                        Spacer()
-                        ProgressView()
-                        Text("Analyzing dev environments...")
-                            .font(.callout)
-                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity)
-                } else {
-                    VStack(alignment: .center) {
-                        Spacer()
-                        Text("Select an environment to view stored cache")
-                            .font(.title2)
-                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity)
                 }
+                .scrollIndicators(scrollIndicators ? .automatic : .never)
             } else {
                 VStack(alignment: .center) {
                     Spacer()
@@ -545,6 +488,26 @@ struct EnvironmentCleanerView: View {
                                         .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
                                 }
                             }
+                        }
+                    }
+
+                    // VM/container tools the catalog does not cover land here
+                    // once the scan has reported content, so selecting one shows
+                    // its entities like any other environment.
+                    let vmOnlyTools = Array(Set(vmGroupsByTool.keys))
+                        .filter {
+                            !devEngine.environmentNames.contains($0)
+                                && !(vmGroupsByTool[$0] ?? []).isEmpty
+                        }
+                        .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+                    ForEach(vmOnlyTools, id: \.self) { tool in
+                        let count = vmGroupsByTool[tool]?.flatMap(\.items).count ?? 0
+                        Button {
+                            appState.selectedEnvironment = PathEnv(name: tool, paths: [])
+                            selectedPaths.removeAll()
+                        } label: {
+                            Text(verbatim: "\(tool) (\(count))")
+                                .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
                         }
                     }
                 } label: {

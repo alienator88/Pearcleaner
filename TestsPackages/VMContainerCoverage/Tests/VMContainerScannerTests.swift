@@ -175,6 +175,77 @@ final class VMContainerScannerTests: XCTestCase {
         XCTAssertEqual(groups[0].note, "no docker content on this machine")
     }
 
+    func testDockerNetworksListedZeroSizeBuiltinNotRemovable() {
+        var script = ScriptedEnv(home: home)
+        script.located["docker"] = "/opt/homebrew/bin/docker"
+        script.outputs["/opt/homebrew/bin/docker|system"] = """
+        {"Images":[],"Containers":[],"Volumes":[],"BuildCache":[]}
+        """
+        script.outputs["/opt/homebrew/bin/docker|network"] = """
+        bridge\tbridge
+        host\thost
+        none\tnull
+        app-net\tbridge
+        """
+
+        let items = VMContainerScanner.runScan(tool: "Docker", home: home, env: script.env)[0].items
+        XCTAssertEqual(items.count, 4)
+        XCTAssertTrue(items.allSatisfy { $0.kind == .networks })
+        XCTAssertTrue(items.allSatisfy { $0.sizeBytes == 0 })
+
+        // Builtin networks survive a reset, user-defined ones do not.
+        for item in items where ["bridge", "host", "none"].contains(item.name) {
+            XCTAssertNil(item.deleteCommand)
+        }
+        let userNet = items.first { $0.name == "app-net" }
+        XCTAssertEqual(userNet?.deleteCommand, ["/opt/homebrew/bin/docker", "network", "rm", "app-net"])
+        XCTAssertEqual(userNet?.detail, "bridge")
+    }
+
+    func testDockerNetworksEmptyLinesSkipped() {
+        var script = ScriptedEnv(home: home)
+        script.located["docker"] = "/usr/bin/docker"
+        script.outputs["/usr/bin/docker|system"] = """
+        {"Images":[],"Containers":[],"Volumes":[],"BuildCache":[]}
+        """
+        // Blank and whitespace-only lines produce no network rows.
+        script.outputs["/usr/bin/docker|network"] = """
+        app-net\tbridge
+        \n        
+        other\tbridge
+        """
+
+        let items = VMContainerScanner.runScan(tool: "Docker", home: home, env: script.env)[0].items
+        XCTAssertEqual(items.map(\.name), ["app-net", "other"])
+    }
+
+    func testDockerNetworksMissingDriverColumnFallsBack() {
+        var script = ScriptedEnv(home: home)
+        script.located["docker"] = "/usr/bin/docker"
+        script.outputs["/usr/bin/docker|system"] = """
+        {"Images":[],"Containers":[],"Volumes":[],"BuildCache":[]}
+        """
+        // No tab-separated driver: name only, no detail.
+        script.outputs["/usr/bin/docker|network"] = "app-net\n"
+
+        let items = VMContainerScanner.runScan(tool: "Docker", home: home, env: script.env)[0].items
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0].name, "app-net")
+        XCTAssertNil(items[0].detail)
+    }
+
+    func testDockerNetworksCommandFailureAddsNoNetworkRows() {
+        var script = ScriptedEnv(home: home)
+        script.located["docker"] = "/usr/bin/docker"
+        script.outputs["/usr/bin/docker|system"] = """
+        {"Images":[],"Containers":[],"Volumes":[],"BuildCache":[]}
+        """
+        // network ls not scripted: run returns nil, networks stay absent.
+
+        let items = VMContainerScanner.runScan(tool: "Docker", home: home, env: script.env)[0].items
+        XCTAssertTrue(items.isEmpty)
+    }
+
     func testDockerMissingFieldsFallBack() {
         var script = ScriptedEnv(home: home)
         script.located["docker"] = "/usr/bin/docker"
@@ -647,7 +718,7 @@ final class VMContainerScannerTests: XCTestCase {
     func testSectionIDsMatchRawValues() {
         XCTAssertEqual(
             VMContainerGroup.Section.allCases.map(\.id),
-            ["Images", "Containers", "Volumes", "Build Cache", "VMs"]
+            ["Images", "Containers", "Volumes", "Networks", "Build Cache", "VMs"]
         )
     }
 

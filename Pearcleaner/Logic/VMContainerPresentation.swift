@@ -38,6 +38,128 @@ enum DevSortOption: String, CaseIterable {
 }
 
 enum VMContainerPresentation {
+    /// One section in the merged Development list: a catalog environment's
+    /// measured paths plus, when a VM/container scanner reported content for
+    /// the same tool name, its entity groups. Both kinds of rows live under
+    /// one header, one collapse state and one aggregate size.
+    struct MergedSection: Identifiable, Equatable {
+        let name: String
+        let icon: String?
+        let entries: [DevPathAnalysis]
+        let groups: [VMContainerGroup]
+        let isVMLoading: Bool
+
+        var id: String { name }
+
+        // The merge key is the tool name, so identity follows it. Groups
+        // carry random UUIDs, so structural equality would never match
+        // anyway and tests compare sections by name.
+        static func == (lhs: MergedSection, rhs: MergedSection) -> Bool {
+            lhs.name == rhs.name
+        }
+
+        /// Aggregate across path rows and entity rows, the sort key for
+        /// the group-level ordering.
+        var totalSize: Int64 {
+            entries.map(\.sizeBytes).reduce(0, +)
+                + groups.flatMap(\.items).map(\.sizeBytes).reduce(0, +)
+        }
+
+        /// Newest modification across path rows; entity rows carry no
+        /// dates, so they never influence the age sort.
+        var newestModified: Date? {
+            entries.compactMap(\.modifiedDate).max()
+        }
+
+        /// Row count feeding the header badge and the menu count.
+        var rowCount: Int {
+            entries.count + groups.flatMap(\.items).count
+        }
+
+        /// Whether the section has anything to render at all.
+        var isEmpty: Bool {
+            entries.isEmpty && groups.isEmpty && !isVMLoading
+        }
+    }
+
+    /// Merges analyzed environments with the scanner's per-tool groups by
+    /// name: a catalog "Docker" environment and the scanner's "Docker" group
+    /// become one section. Scanner tools with no catalog environment (UTM,
+    /// minikube, Lima) become entity-only sections so they still sort and
+    /// filter like any other tool.
+    static func mergedSections(
+        environments: [DevEnvironmentAnalysis],
+        groupsByTool: [String: [VMContainerGroup]],
+        loadingTools: [String]
+    ) -> [MergedSection] {
+        var byName: [String: MergedSection] = [:]
+
+        for environment in environments {
+            byName[environment.name] = MergedSection(
+                name: environment.name,
+                icon: nil,
+                entries: environment.entries,
+                groups: [],
+                isVMLoading: false
+            )
+        }
+
+        for (tool, groups) in groupsByTool {
+            if let existing = byName[tool] {
+                byName[tool] = MergedSection(
+                    name: existing.name,
+                    icon: existing.icon,
+                    entries: existing.entries,
+                    groups: groups,
+                    isVMLoading: false
+                )
+            } else {
+                byName[tool] = MergedSection(
+                    name: tool,
+                    icon: groups.first?.toolIcon,
+                    entries: [],
+                    groups: groups,
+                    isVMLoading: false
+                )
+            }
+        }
+
+        for tool in loadingTools where byName[tool] == nil {
+            byName[tool] = MergedSection(name: tool, icon: nil, entries: [], groups: [], isVMLoading: true)
+        }
+
+        return byName.values
+            .filter { !$0.isEmpty }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Sections filtered to rows matching a search: paths match on raw path,
+    /// entities on name or detail. A section with no matches disappears,
+    /// including note-only groups: a hidden note is useless while searching.
+    static func filteredSections(
+        _ sections: [MergedSection],
+        search: String
+    ) -> [MergedSection] {
+        guard !search.isEmpty else { return sections }
+        return sections.compactMap { section in
+            let entries = section.entries.filter {
+                $0.rawPath.localizedCaseInsensitiveContains(search)
+            }
+            let groups = section.groups.compactMap { group -> VMContainerGroup? in
+                let items = filteredVMItems(group.items, search: search)
+                return shouldRenderGroup(group: group, filteredItems: items, searchIsEmpty: false)
+                    .map { displayGroup(for: $0, filteredItems: items) }
+            }
+            guard !entries.isEmpty || !groups.isEmpty else { return nil }
+            return MergedSection(
+                name: section.name,
+                icon: section.icon,
+                entries: entries,
+                groups: groups,
+                isVMLoading: section.isVMLoading
+            )
+        }
+    }
     /// Catalog environments share tool names ("Docker", "OrbStack"), so the
     /// backend tells the two apart inside one list.
     static func sectionTitle(for group: VMContainerGroup) -> String {

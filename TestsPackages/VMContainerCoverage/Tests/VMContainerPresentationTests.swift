@@ -5,6 +5,7 @@
 //
 
 import XCTest
+import Foundation
 @testable import VMContainerCoverage
 
 final class VMContainerPresentationTests: XCTestCase {
@@ -147,6 +148,174 @@ final class VMContainerPresentationTests: XCTestCase {
         )
     }
 
+    // MARK: - MergedSection
+
+    private func analysis(
+        _ rawPath: String,
+        size: Int64 = 0,
+        modified: Date? = nil,
+        exists: Bool = true
+    ) -> DevPathAnalysis {
+        var entry = DevPathAnalysis(rawPath: rawPath)
+        entry.resolvedPaths = [rawPath]
+        entry.sizeBytes = size
+        entry.modifiedDate = modified
+        entry.exists = exists
+        return entry
+    }
+
+    func testMergedSectionsJoinCatalogAndScannerByToolName() {
+        let env = DevEnvironmentAnalysis(name: "Docker", entries: [analysis("~/.docker/buildx/", size: 500)])
+        let groups = [group(items: [item("nginx", size: 300), item("data", size: 200)])]
+
+        let merged = VMContainerPresentation.mergedSections(environments: [env], groupsByTool: ["Docker": groups], loadingTools: [])
+
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].name, "Docker")
+        XCTAssertEqual(merged[0].entries.count, 1)
+        XCTAssertEqual(merged[0].groups.count, 1)
+        XCTAssertEqual(merged[0].totalSize, 1_000)
+        XCTAssertEqual(merged[0].rowCount, 3)
+        XCTAssertFalse(merged[0].isEmpty)
+    }
+
+    func testMergedSectionsEntityOnlyToolKeepsScannerIcon() {
+        let groups = [group(tool: "Lima", backend: "QEMU", items: [item("vm-1")])]
+
+        let merged = VMContainerPresentation.mergedSections(environments: [], groupsByTool: ["Lima": groups], loadingTools: [])
+
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].name, "Lima")
+        XCTAssertEqual(merged[0].icon, "cube")
+        XCTAssertEqual(merged[0].entries.isEmpty, true)
+        XCTAssertEqual(merged[0].rowCount, 1)
+    }
+
+    func testMergedSectionsLoadingToolSurvivesEmptyFilter() {
+        let merged = VMContainerPresentation.mergedSections(environments: [], groupsByTool: [:], loadingTools: ["UTM"])
+
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].name, "UTM")
+        XCTAssertEqual(merged[0].isVMLoading, true)
+        XCTAssertFalse(merged[0].isEmpty)
+        XCTAssertEqual(merged[0].rowCount, 0)
+    }
+
+    func testMergedSectionsEmptyEnvironmentDropped() {
+        // Measured paths that do not exist still count as entries here; the
+        // engine filters those before merging. A loading-only section is the
+        // only shape that survives without content.
+        let env = DevEnvironmentAnalysis(name: "Bun", entries: [analysis("~/x/", exists: false)])
+        let merged = VMContainerPresentation.mergedSections(environments: [env], groupsByTool: [:], loadingTools: [])
+        XCTAssertEqual(merged.count, 1)
+    }
+
+    func testMergedSectionsSortsByName() {
+        let a = DevEnvironmentAnalysis(name: "cargo", entries: [analysis("~/.cargo/")])
+        let z = DevEnvironmentAnalysis(name: "Ansible", entries: [analysis("~/.ansible/")])
+        let merged = VMContainerPresentation.mergedSections(environments: [a, z], groupsByTool: [:], loadingTools: [])
+        XCTAssertEqual(merged.map(\.name), ["Ansible", "cargo"])
+    }
+
+    func testFilteredSectionsMatchesPathsAndEntities() {
+        let env = DevEnvironmentAnalysis(name: "Docker", entries: [analysis("~/.docker/buildx/", size: 10)])
+        let groups = [group(items: [item("nginx", detail: "sha256:abc"), item("data")])]
+        let merged = VMContainerPresentation.mergedSections(environments: [env], groupsByTool: ["Docker": groups], loadingTools: [])
+
+        // Search hits the path row: entities drop, path survives.
+        let byPath = VMContainerPresentation.filteredSections(merged, search: "buildx")
+        XCTAssertEqual(byPath.count, 1)
+        XCTAssertEqual(byPath[0].entries.count, 1)
+        XCTAssertEqual(byPath[0].groups.isEmpty, true)
+
+        // Search hits an entity row: paths drop, matching entity survives.
+        let byEntity = VMContainerPresentation.filteredSections(merged, search: "nginx")
+        XCTAssertEqual(byEntity.count, 1)
+        XCTAssertEqual(byEntity[0].entries.isEmpty, true)
+        XCTAssertEqual(byEntity[0].groups.first?.items.map(\.name), ["nginx"])
+
+        // Nothing matches: the section disappears entirely.
+        XCTAssertTrue(VMContainerPresentation.filteredSections(merged, search: "zzz").isEmpty)
+    }
+
+    func testFilteredSectionsNoteOnlyGroupVanishesWhileSearching() {
+        let groups = [group(items: [], note: "no instances")]
+        let merged = VMContainerPresentation.mergedSections(environments: [], groupsByTool: ["Lima": groups], loadingTools: [])
+
+        XCTAssertEqual(VMContainerPresentation.filteredSections(merged, search: "").count, 1)
+        XCTAssertTrue(VMContainerPresentation.filteredSections(merged, search: "lima").isEmpty)
+    }
+
+    func testFilteredSectionsEmptySearchReturnsInput() {
+        let env = DevEnvironmentAnalysis(name: "Pip", entries: [analysis("~/Library/Caches/pip/")])
+        let merged = VMContainerPresentation.mergedSections(environments: [env], groupsByTool: [:], loadingTools: [])
+        XCTAssertEqual(VMContainerPresentation.filteredSections(merged, search: "").count, 1)
+    }
+
+    func testMergedSectionEqualityFollowsNameOnly() {
+        // Same name, different content: still equal, identity is the tool name.
+        let a = VMContainerPresentation.MergedSection(name: "Docker", icon: nil, entries: [], groups: [], isVMLoading: false)
+        let b = VMContainerPresentation.MergedSection(name: "Docker", icon: "cube", entries: [analysis("~/x")], groups: [], isVMLoading: true)
+        let other = VMContainerPresentation.MergedSection(name: "Colima", icon: nil, entries: [], groups: [], isVMLoading: false)
+        XCTAssertEqual(a, b)
+        XCTAssertNotEqual(a, other)
+        // Identifiable drives the ForEach in the list; it must be the name.
+        XCTAssertEqual(a.id, "Docker")
+    }
+
+    func testMergedSectionNewestModifiedUsesPathRowsOnly() {
+        let old = Date(timeIntervalSince1970: 100)
+        let new = Date(timeIntervalSince1970: 200)
+        let env = DevEnvironmentAnalysis(name: "Docker", entries: [
+            analysis("~/.docker/buildx/", modified: old),
+            analysis("~/.docker/cli-plugins/", modified: new),
+            analysis("~/.docker/contexts/", modified: nil)
+        ])
+        let merged = VMContainerPresentation.mergedSections(environments: [env], groupsByTool: [:], loadingTools: [])
+        XCTAssertEqual(merged[0].newestModified, new)
+
+        // Entity-only sections carry no dates at all.
+        let entityOnly = VMContainerPresentation.mergedSections(environments: [], groupsByTool: ["UTM": [group(items: [item("vm")])]], loadingTools: [])
+        XCTAssertNil(entityOnly[0].newestModified)
+    }
+
+    func testDevPathAnalysisPerResolvedAccessors() {
+        var entry = DevPathAnalysis(rawPath: "~/.cache/x/")
+        entry.resolvedPaths = ["~/.cache/x/one", "~/.cache/x/two"]
+        entry.resolvedSizes = [10, 20]
+        entry.resolvedEmptyFlags = [false, true]
+
+        XCTAssertEqual(entry.size(ofResolved: "~/.cache/x/one"), 10)
+        XCTAssertEqual(entry.size(ofResolved: "~/.cache/x/two"), 20)
+        // Unknown path and index beyond the measured arrays report safe defaults.
+        XCTAssertEqual(entry.size(ofResolved: "~/.elsewhere"), 0)
+        XCTAssertFalse(entry.isEmptyFolder(atResolved: "~/.elsewhere"))
+        XCTAssertFalse(entry.isEmptyFolder(atResolved: "~/.cache/x/one"))
+        XCTAssertTrue(entry.isEmptyFolder(atResolved: "~/.cache/x/two"))
+    }
+
+    func testDevEnvironmentAnalysisAggregates() {
+        let d1 = Date(timeIntervalSince1970: 50)
+        let d2 = Date(timeIntervalSince1970: 500)
+        let env = DevEnvironmentAnalysis(name: "Docker", entries: [
+            analysis("~/.docker/buildx/", size: 100, modified: d1),
+            analysis("~/.docker/cli-plugins/", size: 23, modified: d2),
+            analysis("~/.docker/contexts/", size: 0, modified: nil)
+        ])
+        XCTAssertEqual(env.totalSize, 123)
+        XCTAssertEqual(env.newestModified, d2)
+
+        // Name-only init uses the default empty entries.
+        let bare = DevEnvironmentAnalysis(name: "Bun")
+        XCTAssertEqual(bare.totalSize, 0)
+        XCTAssertNil(bare.newestModified)
+        XCTAssertTrue(bare.entries.isEmpty)
+
+        let empty = DevEnvironmentAnalysis(name: "Bun", entries: [])
+        XCTAssertEqual(empty.totalSize, 0)
+        XCTAssertNil(empty.newestModified)
+    }
+
     // MARK: - Item model
 
     func testBadgeCoversEverySection() {
@@ -160,8 +329,9 @@ final class VMContainerPresentationTests: XCTestCase {
         XCTAssertEqual(badge(.images), "img")
         XCTAssertEqual(badge(.containers), "ctr")
         XCTAssertEqual(badge(.volumes), "vol")
+        XCTAssertEqual(badge(.networks), "net")
         XCTAssertEqual(badge(.buildCache), "bld")
         XCTAssertEqual(badge(.machines), "vm")
-        XCTAssertEqual(VMContainerGroup.Section.allCases.count, 5)
+        XCTAssertEqual(VMContainerGroup.Section.allCases.count, 6)
     }
 }
