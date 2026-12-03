@@ -202,6 +202,23 @@ final class VMContainerScannerTests: XCTestCase {
         XCTAssertEqual(userNet?.detail, "bridge")
     }
 
+    func testDockerNetworksEmptyLinesSkipped() {
+        var script = ScriptedEnv(home: home)
+        script.located["docker"] = "/usr/bin/docker"
+        script.outputs["/usr/bin/docker|system"] = """
+        {"Images":[],"Containers":[],"Volumes":[],"BuildCache":[]}
+        """
+        // Blank and whitespace-only lines produce no network rows.
+        script.outputs["/usr/bin/docker|network"] = """
+        app-net\tbridge
+        \n        
+        other\tbridge
+        """
+
+        let items = VMContainerScanner.runScan(tool: "Docker", home: home, env: script.env)[0].items
+        XCTAssertEqual(items.map(\.name), ["app-net", "other"])
+    }
+
     func testDockerNetworksMissingDriverColumnFallsBack() {
         var script = ScriptedEnv(home: home)
         script.located["docker"] = "/usr/bin/docker"

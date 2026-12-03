@@ -252,6 +252,70 @@ final class VMContainerPresentationTests: XCTestCase {
         XCTAssertEqual(VMContainerPresentation.filteredSections(merged, search: "").count, 1)
     }
 
+    func testMergedSectionEqualityFollowsNameOnly() {
+        // Same name, different content: still equal, identity is the tool name.
+        let a = VMContainerPresentation.MergedSection(name: "Docker", icon: nil, entries: [], groups: [], isVMLoading: false)
+        let b = VMContainerPresentation.MergedSection(name: "Docker", icon: "cube", entries: [analysis("~/x")], groups: [], isVMLoading: true)
+        let other = VMContainerPresentation.MergedSection(name: "Colima", icon: nil, entries: [], groups: [], isVMLoading: false)
+        XCTAssertEqual(a, b)
+        XCTAssertNotEqual(a, other)
+        // Identifiable drives the ForEach in the list; it must be the name.
+        XCTAssertEqual(a.id, "Docker")
+    }
+
+    func testMergedSectionNewestModifiedUsesPathRowsOnly() {
+        let old = Date(timeIntervalSince1970: 100)
+        let new = Date(timeIntervalSince1970: 200)
+        let env = DevEnvironmentAnalysis(name: "Docker", entries: [
+            analysis("~/.docker/buildx/", modified: old),
+            analysis("~/.docker/cli-plugins/", modified: new),
+            analysis("~/.docker/contexts/", modified: nil)
+        ])
+        let merged = VMContainerPresentation.mergedSections(environments: [env], groupsByTool: [:], loadingTools: [])
+        XCTAssertEqual(merged[0].newestModified, new)
+
+        // Entity-only sections carry no dates at all.
+        let entityOnly = VMContainerPresentation.mergedSections(environments: [], groupsByTool: ["UTM": [group(items: [item("vm")])]], loadingTools: [])
+        XCTAssertNil(entityOnly[0].newestModified)
+    }
+
+    func testDevPathAnalysisPerResolvedAccessors() {
+        var entry = DevPathAnalysis(rawPath: "~/.cache/x/")
+        entry.resolvedPaths = ["~/.cache/x/one", "~/.cache/x/two"]
+        entry.resolvedSizes = [10, 20]
+        entry.resolvedEmptyFlags = [false, true]
+
+        XCTAssertEqual(entry.size(ofResolved: "~/.cache/x/one"), 10)
+        XCTAssertEqual(entry.size(ofResolved: "~/.cache/x/two"), 20)
+        // Unknown path and index beyond the measured arrays report safe defaults.
+        XCTAssertEqual(entry.size(ofResolved: "~/.elsewhere"), 0)
+        XCTAssertFalse(entry.isEmptyFolder(atResolved: "~/.elsewhere"))
+        XCTAssertFalse(entry.isEmptyFolder(atResolved: "~/.cache/x/one"))
+        XCTAssertTrue(entry.isEmptyFolder(atResolved: "~/.cache/x/two"))
+    }
+
+    func testDevEnvironmentAnalysisAggregates() {
+        let d1 = Date(timeIntervalSince1970: 50)
+        let d2 = Date(timeIntervalSince1970: 500)
+        let env = DevEnvironmentAnalysis(name: "Docker", entries: [
+            analysis("~/.docker/buildx/", size: 100, modified: d1),
+            analysis("~/.docker/cli-plugins/", size: 23, modified: d2),
+            analysis("~/.docker/contexts/", size: 0, modified: nil)
+        ])
+        XCTAssertEqual(env.totalSize, 123)
+        XCTAssertEqual(env.newestModified, d2)
+
+        // Name-only init uses the default empty entries.
+        let bare = DevEnvironmentAnalysis(name: "Bun")
+        XCTAssertEqual(bare.totalSize, 0)
+        XCTAssertNil(bare.newestModified)
+        XCTAssertTrue(bare.entries.isEmpty)
+
+        let empty = DevEnvironmentAnalysis(name: "Bun", entries: [])
+        XCTAssertEqual(empty.totalSize, 0)
+        XCTAssertNil(empty.newestModified)
+    }
+
     // MARK: - Item model
 
     func testBadgeCoversEverySection() {

@@ -300,7 +300,7 @@ enum VMContainerScanner {
         // section is complete, but only user-defined ones can be removed.
         if let lsOut = env.run(docker, ["network", "ls", "--format", "{{.Name}}\t{{.Driver}}"], 10) {
             for line in lsOut.split(separator: "\n") {
-                let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+                let parts = line.split(separator: "\t", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
                 guard let name = parts.first, !name.isEmpty else { continue }
                 let driver = parts.count > 1 ? parts[1] : nil
                 let builtin = ["bridge", "host", "none"].contains(name)
