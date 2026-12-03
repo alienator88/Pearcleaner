@@ -108,7 +108,7 @@ enum AXDriverTool {
             // plain CLI whose body is the file's top-level switch.
             build.arguments = ["-sdk", sdkPath, "-o", tool.path, source.path]
             let buildPipe = Pipe()
-            build.standardErrorPipe = buildPipe
+            build.standardError = buildPipe
             try build.run()
             build.waitUntilExit()
             guard build.terminationStatus == 0 else {
@@ -126,7 +126,7 @@ enum AXDriverTool {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         process.arguments = ["--find", "swiftc"]
         let pipe = Pipe()
-        process.standardOutputPipe = pipe
+        process.standardOutput = pipe
         try process.run()
         process.waitUntilExit()
         let path = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
@@ -143,7 +143,7 @@ enum AXDriverTool {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         process.arguments = ["--show-sdk-path"]
         let pipe = Pipe()
-        process.standardOutputPipe = pipe
+        process.standardOutput = pipe
         try process.run()
         process.waitUntilExit()
         return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
@@ -163,7 +163,7 @@ enum AXDriverTrust {
         process.executableURL = tool
         process.arguments = ["trust", "\(pid)", "-", "-"]
         let pipe = Pipe()
-        process.standardOutputPipe = pipe
+        process.standardOutput = pipe
         try process.run()
         process.waitUntilExit()
         let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
@@ -290,8 +290,8 @@ final class InteractionHarness: NSObject {
         process.executableURL = tool
         process.arguments = arguments
         let pipe = Pipe()
-        process.standardOutputPipe = pipe
-        process.standardErrorPipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
         try process.run()
         process.waitUntilExit()
         return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
@@ -299,7 +299,7 @@ final class InteractionHarness: NSObject {
     }
 
     private func driveInWindow(_ routeAndArgs: String...) throws -> String {
-        try drive(routeAndArgs[0], "\(myPid)", window?.title ?? "-", routeAndArgs[1]...)
+        try drive(routeAndArgs[0], "\(myPid)", window?.title ?? "-", routeAndArgs[1])
     }
 
     /// Press the first element whose label contains the text. Cross-process
