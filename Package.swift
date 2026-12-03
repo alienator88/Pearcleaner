@@ -41,7 +41,6 @@ let package = Package(
                 "Pearcleaner/Logic/CLI.swift",
                 "Pearcleaner/Logic/Conditions.swift",
                 "Pearcleaner/Logic/DeepLink.swift",
-                "Pearcleaner/Logic/DevPathCatalog.swift",
                 "Pearcleaner/Logic/FuzzySearch.swift",
                 "Pearcleaner/Logic/GlobalConsoleManager.swift",
                 "Pearcleaner/Logic/KeychainPasswordManager.swift",
@@ -69,6 +68,7 @@ let package = Package(
             sources: [
                 "Pearcleaner/Logic/VMContainerInventory.swift",
                 "Pearcleaner/Logic/VMContainerPresentation.swift",
+                "Pearcleaner/Logic/DevPathCatalog.swift",
                 "Pearcleaner/Logic/DevEnvModels.swift",
                 "Pearcleaner/Logic/DevEnvProcess.swift",
                 "Pearcleaner/Logic/ProcessEnv.swift",

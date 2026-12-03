@@ -7,12 +7,6 @@
 import SwiftUI
 import AlinFoundation
 
-struct PathEnv: Identifiable, Hashable, Equatable {
-    let id = UUID()
-    let name: String
-    let paths: [String]
-}
-
 struct EnvironmentCleanerView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var devEngine: DevEnvAnalysisEngine

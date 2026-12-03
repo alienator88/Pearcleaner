@@ -472,6 +472,23 @@ struct DevPathFilterEngine {
 // PathLibrary keeps its public shape (PathEnv list) so existing views do
 // not change; it now only projects the declarative catalog.
 
+/// One named environment with its raw catalog paths. Lives here, next to
+/// PathLibrary which produces it, so the coverage harness can compile the
+/// facade without pulling in SwiftUI views.
+struct PathEnv: Identifiable, Hashable, Equatable {
+    let id = UUID()
+    let name: String
+    let paths: [String]
+
+    // Explicit init so the UUID default lives in the initializer body,
+    // not in the compiler's never-called vpfi accessor (a coverage blind
+    // spot: the memberwise init inlines the expression at call sites).
+    init(name: String, paths: [String]) {
+        self.name = name
+        self.paths = paths
+    }
+}
+
 struct PathLibrary {
     static func getPaths() -> [PathEnv] {
         DevPathCatalog.environments.map { environment in
