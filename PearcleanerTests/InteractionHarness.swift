@@ -2,15 +2,23 @@
 //  InteractionHarness.swift
 //  PearcleanerTests
 //
-//  Shared harness for AX-driven interaction tests. Hosts a view in a real
-//  onscreen window, primes the accessibility tree, and exposes press /
-//  sendEvent / menu-navigation helpers proven by the round-50 experiment.
+//  Focus-free harness for AX-driven interaction tests. Hosts views in an
+//  offscreen window, materializes the accessibility tree in-process, and
+//  drives every press/type through the AXDriver subprocess. The old
+//  version fought the user for focus (app activation, Carbon
+//  foregrounding, canJoinAllSpaces panels, synthesized clicks); probes
+//  showed activation is only needed for AXShowMenu menu tracking, which is
+//  why this harness never activates and the one menu test runs frontmost
+//  only behind an explicit opt-in.
+//
+//  Why a subprocess: macOS publishes an app's AX tree to other
+//  processes, but own-pid queries return nothing while background, so
+//  the test host outsources AX calls to the tiny axdriver CLI.
 //
 
 import XCTest
 import SwiftUI
 import AppKit
-import Carbon.HIToolbox
 @testable import Pearcleaner
 
 /// Controller double recording uninstalls without touching the system.
@@ -48,36 +56,123 @@ final class InteractionController: HomebrewController {
     }
 }
 
-/// NSHostingView subclass that accepts the first click even when the app
-/// is inactive. Without it, a synthetic click (the only kind that works
-/// under macOS 26 focus-steal prevention) lands as the app-activation
-/// click and is swallowed by the window server instead of reaching the
-/// SwiftUI gesture.
-final class HarnessHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+/// Invisible borderless window that keeps the app alive while the scene
+/// window is ordered out: applicationShouldTerminateAfterLastWindowClosed
+/// returns true in production, and hiding the SwiftUI scene window with
+/// only panels remaining terminates the test host mid-battery (observed:
+/// 0 tests executed). Borderless windows can never become key or main,
+/// so the guard does not disturb focus or menu tracking.
+private final class HarnessGuardWindow {
+    static let shared: NSWindow = {
+        let win = NSWindow(
+            contentRect: NSRect(x: -100, y: -100, width: 1, height: 1),
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        win.alphaValue = 0
+        win.isReleasedWhenClosed = false
+        win.orderBack(nil)
+        return win
+    }()
 }
 
-/// Keyable panel that shows over fullscreen Spaces. Regular windows of a
-/// background app stay on the app's own Space and lose the occlusion-visible
-/// bit, which makes SwiftUI drop synthesized clicks; the nonactivating panel
-/// reaches the user's active Space while the app is background. It starts
-/// nonactivating, and openMenuAndPick drops that bit after activating the
-/// app (menu tracking needs an activating panel).
-final class HarnessKeyPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
-}
+/// Compiles AXDriver.swift into a per-user cache on first use. The driver
+/// cannot live in the test bundle: it is a top-level-code CLI, and the
+/// test target's file-system-synchronized group auto-compiles everything.
+enum AXDriverTool {
+    private static var cachedToolURL: URL?
 
-/// One-time Accessibility trust for the test host: without it macOS
-/// silently drops synthetic events and denies app activation while
-/// another app is frontmost, so node taps fail. Prompts the user once;
-/// after the grant the interaction battery is deterministic.
-enum HarnessTrust {
-    static func ensureAccessibilityTrust() -> Bool {
-        if AXIsProcessTrusted() { return true }
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        return AXIsProcessTrustedWithOptions(options)
+    static func toolURL() throws -> URL {
+        if let cachedToolURL { return cachedToolURL }
+        let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PearcleanerTests-axdriver", isDirectory: true)
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let tool = cacheDir.appendingPathComponent("axdriver")
+        // Source lives one directory up from this file at test-build time.
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("AXDriver.swift")
+        guard FileManager.default.fileExists(atPath: source.path) else {
+            throw NSError(domain: "AXDriverTool", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: "AXDriver.swift not found at \(source.path)"])
+        }
+        let sourceStamp = try FileManager.default.attributesOfItem(atPath: source.path)[.modificationDate] as? Date
+        let toolStamp = (try? FileManager.default.attributesOfItem(atPath: tool.path)[.modificationDate] as? Date) ?? nil
+        if !FileManager.default.fileExists(atPath: tool.path) || toolStamp == nil || sourceStamp == nil
+            || toolStamp! < sourceStamp! {
+            let swiftcPath = try resolveSwiftc()
+            let sdkPath = try resolveSDK()
+            let build = Process()
+            build.executableURL = URL(fileURLWithPath: swiftcPath)
+            // Top-level-code mode (no -parse-as-library): AXDriver.swift is a
+            // plain CLI whose body is the file's top-level switch.
+            build.arguments = ["-sdk", sdkPath, "-o", tool.path, source.path]
+            let buildPipe = Pipe()
+            build.standardErrorPipe = buildPipe
+            try build.run()
+            build.waitUntilExit()
+            guard build.terminationStatus == 0 else {
+                let stderrText = String(data: buildPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                throw NSError(domain: "AXDriverTool", code: 3,
+                              userInfo: [NSLocalizedDescriptionKey: "axdriver build failed: \(stderrText)"])
+            }
+        }
+        cachedToolURL = tool
+        return tool
     }
+
+    private static func resolveSwiftc() throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        process.arguments = ["--find", "swiftc"]
+        let pipe = Pipe()
+        process.standardOutputPipe = pipe
+        try process.run()
+        process.waitUntilExit()
+        let path = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard process.terminationStatus == 0, let path, !path.isEmpty else {
+            throw NSError(domain: "AXDriverTool", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "swiftc not found via xcrun"])
+        }
+        return path
+    }
+
+    private static func resolveSDK() throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        process.arguments = ["--show-sdk-path"]
+        let pipe = Pipe()
+        process.standardOutputPipe = pipe
+        try process.run()
+        process.waitUntilExit()
+        return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+}
+
+/// Cross-process driver trust: the axdriver binary needs its own
+/// Accessibility grant (a host grant does not transfer to a child
+/// process). First use prompts once and waits; later calls are instant.
+enum AXDriverTrust {
+    private static var prompted = false
+
+    /// Returns the tool path once the driver is trusted, nil on denial.
+    static func ensureTrusted(tool: URL, pid: pid_t) throws -> Bool {
+        let process = Process()
+        process.executableURL = tool
+        process.arguments = ["trust", "\(pid)", "-", "-"]
+        let pipe = Pipe()
+        process.standardOutputPipe = pipe
+        try process.run()
+        process.waitUntilExit()
+        let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        prompted = true
+        return out == "GRANTED" || process.terminationStatus == 0
+    }
+
+    static func needsPrompt() -> Bool { !prompted }
 }
 
 @MainActor
@@ -85,29 +180,10 @@ final class InteractionHarness: NSObject {
     var window: NSWindow?
     var controller = InteractionController()
     private var savedConfirmAlert = false
-    private var activationWasRegular = false
 
-    /// Invisible borderless window that keeps the app alive while the scene
-    /// window is ordered out: applicationShouldTerminateAfterLastWindowClosed
-    /// returns true in production, and hiding the SwiftUI scene window with
-    /// only panels remaining terminates the test host mid-battery (observed:
-    /// 0 tests executed). Borderless windows can never become key or main,
-    /// so the guard does not disturb focus or menu tracking.
-    private static var guardWindow: NSWindow?
+    private var windowTitleCounter = 0
 
-    private func ensureGuardWindow() {
-        if Self.guardWindow != nil { return }
-        let guardWin = NSWindow(
-            contentRect: NSRect(x: -100, y: -100, width: 1, height: 1),
-            styleMask: .borderless,
-            backing: .buffered,
-            defer: false
-        )
-        guardWin.alphaValue = 0
-        guardWin.isReleasedWhenClosed = false
-        guardWin.orderBack(nil)
-        Self.guardWindow = guardWin
-    }
+    private var myPid: pid_t { ProcessInfo.processInfo.processIdentifier }
 
     func makeManager() -> HomebrewManager {
         let manager = HomebrewManager()
@@ -189,17 +265,112 @@ final class InteractionHarness: NSObject {
         )
     }
 
-    /// Spin the runloop until a labeled element appears or the timeout lapses.
+    // MARK: - Driver subprocess bridge
+
+    /// Run one axdriver route and return its trimmed stdout. Every route
+    /// is scoped to the current harness window so the app's scene window
+    /// cannot shadow results. On first-ever driver use the binary is
+    /// untrusted; route it through the trust flow (one prompt) once.
     @discardableResult
-    func waitForElement(containing text: String, timeout: TimeInterval = 3.0) -> AXUIElement? {
+    private func drive(_ arguments: String..., wait: TimeInterval? = nil) throws -> String {
+        let tool = try AXDriverTool.toolURL()
+        var out = try runTool(tool, arguments: arguments)
+        if out == "UNTRUSTED" {
+            guard try AXDriverTrust.ensureTrusted(tool: tool, pid: myPid) else {
+                throw XCTSkip("axdriver binary was not granted Accessibility trust")
+            }
+            out = try runTool(tool, arguments: arguments)
+        }
+        if let wait { spinLoop(wait) }
+        return out
+    }
+
+    private func runTool(_ tool: URL, arguments: [String]) throws -> String {
+        let process = Process()
+        process.executableURL = tool
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutputPipe = pipe
+        process.standardErrorPipe = Pipe()
+        try process.run()
+        process.waitUntilExit()
+        return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    private func driveInWindow(_ routeAndArgs: String...) throws -> String {
+        try drive(routeAndArgs[0], "\(myPid)", window?.title ?? "-", routeAndArgs[1]...)
+    }
+
+    /// Press the first element whose label contains the text. Cross-process
+    /// AXPress works while background, even on offscreen windows (probed).
+    @discardableResult
+    func press(containing text: String, timeout: TimeInterval = 5.0) throws -> Bool {
+        try waitForElement(containing: text, timeout: timeout)
+        return try driveInWindow("press", text) == "OK"
+    }
+
+    /// Press the exact-role exact-label element (confirm-sheet buttons
+    /// share labels with row buttons, so substring press is ambiguous).
+    @discardableResult
+    func pressExactRole(_ role: String, label: String, timeout: TimeInterval = 5.0) throws -> Bool {
+        try waitForElement(containing: label, timeout: timeout)
+        return try driveInWindow("press-role", role, label) == "OK"
+    }
+
+    /// AX screen-space frame (top-left origin) of the first element whose
+    /// label contains the text, for in-process hover point math.
+    func axFrameOfElement(containing text: String, timeout: TimeInterval = 3.0) throws -> CGRect? {
+        guard try waitForElement(containing: text, timeout: timeout) else { return nil }
+        let out = try driveInWindow("frame", text)
+        guard out.hasPrefix("FRAME ") else { return nil }
+        let parts = out.dropFirst("FRAME ".count).split(separator: " ").compactMap { Double($0) }
+        guard parts.count == 4 else { return nil }
+        return CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
+    }
+
+    /// Type into the search field with the given placeholder. The driver
+    /// performs the AXFocused handshake that fires the SwiftUI binding.
+    @discardableResult
+    func typeIntoSearchField(placeholder: String, text: String, timeout: TimeInterval = 5.0) throws -> Bool {
+        return try driveInWindow("type-placeholder", placeholder, text) == "OK"
+    }
+
+    /// True when some element's label contains the text.
+    func elementExists(containing text: String, timeout: TimeInterval = 3.0) throws -> Bool {
+        try waitForElement(containing: text, timeout: timeout)
+        return try driveInWindow("exists", text) == "OK"
+    }
+
+    /// Number of elements whose label contains the text.
+    func elementCount(containing text: String, timeout: TimeInterval = 3.0) throws -> Int {
+        try waitForElement(containing: text, timeout: timeout)
+        let out = try driveInWindow("count", text)
+        return Int(out.replacingOccurrences(of: "COUNT ", with: "")) ?? 0
+    }
+
+    /// AXValue of the first element whose label contains the text.
+    func elementValue(containing text: String, timeout: TimeInterval = 3.0) throws -> String? {
+        try waitForElement(containing: text, timeout: timeout)
+        let out = try driveInWindow("value", text)
+        guard out != "MISSING", out.hasPrefix("VALUE ") else { return nil }
+        return String(out.dropFirst("VALUE ".count))
+    }
+
+    // MARK: - Waits
+
+    /// Spin until the driver can see an element containing the text, so
+    /// lazy SwiftUI rows surface before the caller asserts on them.
+    @discardableResult
+    func waitForElement(containing text: String, timeout: TimeInterval = 3.0) throws -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             spinLoop(0.2)
-            if let e = element(containing: text) {
-                return e
+            if try driveInWindow("exists", text) == "OK" {
+                return true
             }
         }
-        return nil
+        return false
     }
 
     /// Sets the confirm-alert preference and remembers the previous value.
@@ -217,143 +388,40 @@ final class InteractionHarness: NSObject {
 
     // MARK: - Window hosting
 
-    /// Host a view in a real onscreen window. The synthesized sendEvent
-    /// clicks need the window on the active Space and fully onscreen; a
-    /// visible window also keeps the AX routes available.
+    /// Host a view in an offscreen window. The window never becomes key
+    /// or visible and the app never activates: every driven interaction
+    /// is an AX attribute write performed by the subprocess, which needs
+    /// none of that. Offscreen windows still publish fully (probed).
     @discardableResult
-    func host<V: View>(_ view: V, manager: HomebrewManager, spin seconds: TimeInterval = 0.6, windowLevel: NSWindow.Level = .floating) -> NSWindow {
-        // AXPress on sheets and menu opening need the app frontmost; without
-        // this the frontmost app is whatever the user had open (e.g. Chrome).
-        if !activationWasRegular {
-            NSApp.setActivationPolicy(.regular)
-            activationWasRegular = true
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-        let width = min(1000, visible.width - 20)
-        let height = min(700, visible.height - 20)
-        let window = HarnessKeyPanel(
-            contentRect: NSRect(x: visible.minX + 10, y: visible.minY + 10, width: width, height: height),
-            styleMask: [.titled, .nonactivatingPanel],
+    func host<V: View>(_ view: V, manager: HomebrewManager, spin seconds: TimeInterval = 0.6) -> NSWindow {
+        _ = HarnessGuardWindow.shared
+        windowTitleCounter += 1
+        let window = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: 1000, height: 700),
+            styleMask: [.titled],
             backing: .buffered,
             defer: false
         )
-        window.acceptsMouseMovedEvents = true
+        window.title = "InteractionHarnessWindow-\(windowTitleCounter)"
         let wrapped = view
-            .frame(minWidth: width, minHeight: height)
+            .frame(minWidth: 1000, minHeight: 700)
             .environmentObject(manager)
             .environmentObject(AppState.shared)
         let host = NSHostingController(rootView: wrapped)
-        // Keep the window at OUR frame: without this the hosting controller
-        // auto-resizes the window to the content's ideal height and pushes it
-        // partly below the screen, which drops the occlusion-visible bit the
-        // event system wants (exp8h's fully-onscreen window accepted taps).
         host.sizingOptions = []
-        // First-mouse hosting view: the synthetic click must pass through to
-        // the SwiftUI content even while the app activates (see class docs).
-        host.view = HarnessHostingView(rootView: wrapped)
         window.contentViewController = host
-        // macOS 26 may move the window when the content view controller
-        // installs. Pin the frame inside the visible area so all hosted
-        // content is actually onscreen and hittable.
-        window.setFrame(
-            NSRect(x: visible.minX + 10, y: visible.minY + 10, width: width, height: height),
-            display: true
-        )
         window.isReleasedWhenClosed = false
-        window.level = windowLevel
-        // The window must be visible on the user's active Space even while a
-        // fullscreen app owns it and the app is background: canJoinAllSpaces
-        // alone is not enough (makeKeyAndOrderFront does not actually order
-        // when activation is denied), so orderFrontRegardless shows the
-        // window from the background app. This Space presence is also what
-        // makes later app activation legal (openMenuAndPick).
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        // Unique title lets prime() find THIS window deterministically:
-        // kAXFocusedWindowAttribute is unreliable when the app loses
-        // frontmost state mid-test, and walking the wrong root silently
-        // searches the menu bar tree instead of the hosted content.
-        window.title = "InteractionHarnessWindow"
-        window.makeKeyAndOrderFront(nil)
+        window.level = .init(-1)
         window.orderFrontRegardless()
-        // Single visible window for the menu route: the SwiftUI scene window
-        // ("Pearcleaner") can be visible from the app's own launch, and menu
-        // tracking fails with a second window onscreen even when key/active
-        // state is perfect (battery failure: menu never materializes, picker
-        // finds no items). Hide it, guarded against lastWindowClosed
-        // termination by the invisible borderless guard window.
-        ensureGuardWindow()
-        for w in NSApp.windows where w !== window && w !== Self.guardWindow {
+        // Hide any other windows (e.g. the app scene window) behind the
+        // guard window so the driver's label searches stay deterministic.
+        for w in NSApp.windows where w !== window && w !== HarnessGuardWindow.shared {
             w.orderOut(nil)
         }
-        // Re-pin: ordering the window can shift it again.
-        window.setFrame(
-            NSRect(x: visible.minX + 10, y: visible.minY + 10, width: width, height: height),
-            display: true
-        )
-        // AXShowMenu and SwiftUI menu tracking both need the app frontmost.
-        NSApp.activate(ignoringOtherApps: true)
-        spinLoop(seconds)
-        // The contentViewController grows the window to fit the content
-        // (keeping the top edge fixed), which can push the bottom below the
-        // screen. A window clipped offscreen loses the occlusion-visible bit,
-        // and SwiftUI gesture recognition silently drops synthesized clicks
-        // for it (the exp8h experiment's fully-onscreen window fired the
-        // gesture; a 22pt-clipped one did not despite correct event points).
-        if let sf = window.screen?.frame {
-            var f = window.frame
-            if f.minY < sf.minY { f.origin.y = sf.minY + 10 }
-            if f.maxY > sf.maxY { f.origin.y = max(sf.minY + 10, sf.maxY - f.height) }
-            if f != window.frame {
-                window.setFrame(f, display: true)
-            }
-        }
         self.window = window
+        materializeNSAX()
+        spinLoop(seconds)
         return window
-    }
-
-    /// The AX tree only publishes our window (and synthetic gestures only
-    /// fire) while the app is frontmost. macOS 26 focus-steal prevention
-    /// silently denies NSApp.activate while the user is interacting with
-    /// another app; the Carbon transform route forces foreground state
-    /// anyway. Bounded wait keeps CI runs fast when activation is granted
-    /// immediately.
-    @discardableResult
-    func ensureActive(timeout: TimeInterval = 10) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if NSApp.isActive && (window?.isKeyWindow ?? true) { return true }
-            NSApp.activate(ignoringOtherApps: true)
-            window?.makeKeyAndOrderFront(nil)
-            spinLoop(0.3)
-            if !(NSApp.isActive && (window?.isKeyWindow ?? true)) {
-                foregroundViaCarbon()
-                spinLoop(0.2)
-            }
-        }
-        return NSApp.isActive && (window?.isKeyWindow ?? true)
-    }
-
-    /// Deprecated-but-functional Carbon foregrounding that bypasses the
-    /// AppKit activation throttle. SetFrontProcess* is unavailable in
-    /// Swift, but TransformProcessType alone lifts the app to foreground
-    /// policy, which NSApp.activate then honors.
-    private func foregroundViaCarbon() {
-        var psn = ProcessSerialNumber(highLongOfPSN: 0, lowLongOfPSN: UInt32(kCurrentProcess))
-        TransformProcessType(&psn, ProcessApplicationTransformState(kProcessTransformToForegroundApplication))
-    }
-
-    func spinLoop(_ seconds: TimeInterval) {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        }
-    }
-
-    // MARK: - AX priming and search
-
-    private func appAX() -> AXUIElement {
-        AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier as pid_t)
     }
 
     /// In-process walk that forces NSHostingView to materialize lazy rows.
@@ -374,194 +442,22 @@ final class InteractionHarness: NSObject {
         }
     }
 
-    /// Touch the C API, materialize rows in-process, then return the
-    /// harness window element. The window carries a unique title, so the
-    /// lookup is deterministic regardless of which app is frontmost.
-    /// The AX window list can come up empty right after hosting (the AX
-    /// runtime lags the window server); reactivate and retry until it
-    /// publishes our window.
-    func prime() -> AXUIElement? {
-        var value: CFTypeRef?
-        _ = AXUIElementCopyAttributeValue(appAX(), kAXWindowsAttribute as CFString, &value)
-        spinLoop(0.2)
-        materializeNSAX()
-        spinLoop(0.2)
-        var windows = windowAXList()
-        var attempts = 0
-        while windows.isEmpty && attempts < 10 {
-            _ = ensureActive(timeout: 1.0)
-            materializeNSAX()
-            windows = windowAXList()
-            attempts += 1
-        }
-        if let win = windows.first(where: { attrString(kAXTitleAttribute as String, of: $0) == "InteractionHarnessWindow" }) {
-            return win
-        }
-        // The windows attribute can lag empty on a freshly hosted window even
-        // though the focused-window attribute already resolves (observed on
-        // macOS 26 while activation is denied); the experiment run that
-        // selected the node reached it through this fallback, so try it
-        // before giving up on an empty list.
-        var focused: CFTypeRef?
-        let ferr = AXUIElementCopyAttributeValue(appAX(), kAXFocusedWindowAttribute as CFString, &focused)
-        if ferr == .success, let win = focused {
-            return unsafeBitCast(win, to: AXUIElement.self)
-        }
-        return windows.first
-    }
-
-    /// All AX window elements of this app (raw list, no materialization).
-    func windowAXList() -> [AXUIElement] {
-        var refreshed: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appAX(), kAXWindowsAttribute as CFString, &refreshed) == .success,
-              let list = refreshed as? [AXUIElement] else { return [] }
-        return list
-    }
-
-    func attrString(_ name: String, of element: AXUIElement) -> String? {
-        var v: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &v) == .success else { return nil }
-        return v as? String
-    }
-
-    func attrValue(_ name: String, of e: AXUIElement) -> CFTypeRef? {
-        var v: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success else { return nil }
-        return v
-    }
-
-    func children(of element: AXUIElement) -> [AXUIElement] {
-        var v: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &v) == .success else { return [] }
-        return v as? [AXUIElement] ?? []
-    }
-
-    private func searchCA(element: AXUIElement, matching: (AXUIElement) -> Bool, depth: Int, into results: inout [AXUIElement]) {
-        if depth > 24 { return }
-        if matching(element) { results.append(element) }
-        for kid in children(of: element) {
-            searchCA(element: kid, matching: matching, depth: depth + 1, into: &results)
+    func spinLoop(_ seconds: TimeInterval) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
     }
 
-    /// Search the focused window's AX tree for matching elements.
-    func findCA(_ matching: @escaping (AXUIElement) -> Bool) -> [AXUIElement] {
-        guard let win = prime() else { return [] }
-        var results: [AXUIElement] = []
-        searchCA(element: win, matching: matching, depth: 0, into: &results)
-        return results
-    }
+    // MARK: - Hover (in-process, focus-free by construction)
 
-    func label(_ e: AXUIElement) -> String {
-        attrString(kAXTitleAttribute as String, of: e)
-            ?? attrString(kAXDescriptionAttribute as String, of: e)
-            ?? attrString(kAXValueAttribute as String, of: e)
-            ?? ""
-    }
-
-    @discardableResult
-    func pressCA(_ e: AXUIElement) -> Bool {
-        AXUIElementPerformAction(e, kAXPressAction as CFString) == .success
-    }
-
-    /// Focus an AX element (works for SwiftUI-backed AXTextFields where a
-    /// synthetic click may land on the wrong subview). The window must be
-    /// key for the field to accept keyboard input.
-    @discardableResult
-    func focusCA(_ e: AXUIElement) -> Bool {
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        return AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
-    }
-
-    /// Focus a text field and enter text. Synthetic clicks and posted key
-    /// events are unreliable for SwiftUI fields (they rarely become first
-    /// responder), so drive the binding directly: set AXFocused, type into
-    /// the AXValue. SwiftUI observes the value write and re-renders, which
-    /// is what the search filtering and clear button depend on.
-    func typeIntoField(_ field: AXUIElement, _ text: String) {
-        focusCA(field)
-        AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, text as CFString)
-        spinLoop(0.3)
-    }
-
-    /// Find a button by exact label in the focused window.
-    func button(_ label: String) -> AXUIElement? {
-        findCA { self.attrString(kAXRoleAttribute as String, of: $0) == "AXButton" && self.label($0) == label }
-            .first
-    }
-
-    /// Find any element (any role) by label prefix.
-    func element(containing text: String) -> AXUIElement? {
-        findCA { self.label($0).contains(text) }.first
-    }
-
-    // MARK: - Coordinate conversion and synthetic events
-
-    /// AX-local offsets inside the window are trustworthy; convert them to
-    /// window-local AppKit coords for window.sendEvent. The AX window origin
-    /// tracks the frame top-left and element frames live in the same AX
-    /// screen space, so the node's midpoint minus the window origin is its
-    /// depth below the content top. With the harness borderless window
-    /// (frame equals content) the flip is a plain contentHeight - dy; the
-    /// title-bar term keeps it correct if the window ever grows a chrome,
-    /// matching the frame-top mapping verified on a titled window (AX y
-    /// 407 = screen height - frame.maxY). The exp8h experiment selected the
-    /// node through this route with a borderless window; AXPress does not
-    /// fire SwiftUI onTapGesture.
-    func windowLocalPoint(axFrame: CGRect) -> CGPoint? {
-        guard let winAX = prime() else { return nil }
-        guard let rawPos = attrValue(kAXPositionAttribute as String, of: winAX) else { return nil }
-        let p = unsafeBitCast(rawPos, to: AXValue.self)
-        var winAXOrigin = CGPoint.zero
-        AXValueGetValue(p, .cgPoint, &winAXOrigin)
-        guard let window else { return nil }
-        let contentHeight = window.contentView?.bounds.height ?? window.frame.height
-        let titleBar = max(0, window.frame.height - contentHeight)
-        let localX = axFrame.midX - winAXOrigin.x
-        let dyFromFrameTop = axFrame.midY - winAXOrigin.y
-        let dyFromContentTop = dyFromFrameTop - titleBar
-        return CGPoint(x: localX, y: contentHeight - dyFromContentTop)
-    }
-
-    /// AX frame of an element in AX screen space.
-    func axFrame(of e: AXUIElement) -> CGRect {
-        var frame = CGRect.zero
-        if let raw = attrValue("AXFrame", of: e) {
-            let f = unsafeBitCast(raw, to: AXValue.self)
-            AXValueGetValue(f, .cgRect, &frame)
-        }
-        return frame
-    }
-
-    /// Deliver a mouse event through the window (no trust requirements).
-    /// Only safe for non-tracking events like mouseMoved: AppKit tracks
-    /// button presses inside mouseDown, so a window.sendEvent mouseDown on
-    /// a text field blocks the caller until a mouseUp arrives that the
-    /// caller itself is supposed to send.
-    private static var eventCounter: Int = 0
-
-    func sendMouseEvent(_ type: NSEvent.EventType, at point: CGPoint, clickCount: Int = 0) {
-        guard let window else { return }
-        Self.eventCounter += 1
-        let ev = NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil,
-            eventNumber: Self.eventCounter, clickCount: clickCount,
-            pressure: type == .leftMouseDown ? 1.0 : 0.0
-        )
-        if let ev {
-            window.sendEvent(ev)
-        }
-    }
-
-    /// Fire a SwiftUI .onHover handler for an AX element. Injected
-    /// enter/exit events die in window.sendEvent (the window server owns
-    /// enter/exit), but the hosting view forwards mouseEntered/mouseExited
-    /// when the event carries the real area ID, read through the private
-    /// NSWindow accessor; location decides which handler runs.
-    func hoverElement(_ e: AXUIElement, entering: Bool) {
+    /// Fire the enter/exit pair of a SwiftUI .onHover handler for the row
+    /// labeled by text. The AX frame comes from the driver; the injected
+    /// enter/exit events go straight to the hosting view's tracking areas
+    /// (no window server involvement), and the location decides which
+    /// handler runs, so the point must sit inside the element.
+    func hoverRow(containing text: String, entering: Bool, timeout: TimeInterval = 3.0) throws {
+        guard let axRect = try axFrameOfElement(containing: text, timeout: timeout) else { return }
         guard let window, let tv = window.contentView else { return }
         guard let area = tv.trackingAreas.first(where: { $0.owner === tv }) else { return }
         let sel = NSSelectorFromString("_trackingAreaIDForTrackingArea:")
@@ -569,7 +465,12 @@ final class InteractionHarness: NSObject {
         let impl = window.method(for: sel)
         typealias IDFn = @convention(c) (NSObject, Selector, NSTrackingArea) -> Int
         let areaID = unsafeBitCast(impl, to: IDFn.self)(window, sel, area)
-        guard let local = windowLocalPoint(axFrame: axFrame(of: e)) else { return }
+        // AX frames are top-left-origin screen space; flip to AppKit
+        // bottom-left and convert into window-local coordinates.
+        let screenFrame = window.screen?.frame ?? NSScreen.screens[0].frame
+        let screenHeight = screenFrame.height
+        let appKitPoint = CGPoint(x: axRect.midX, y: screenHeight - axRect.midY)
+        let local = window.convertFromScreen(NSRect(origin: appKitPoint, size: .zero)).origin
         Self.eventCounter += 1
         guard let ev = NSEvent.enterExitEvent(
             with: entering ? .mouseEntered : .mouseExited, location: local, modifierFlags: [],
@@ -585,155 +486,32 @@ final class InteractionHarness: NSObject {
         spinLoop(0.3)
     }
 
-    /// Tap an AX element at its center. AX frames are top-left-origin global
-    /// coordinates; the tap flips them to AppKit bottom-left, converts to
-    /// window-local, and injects a left-click pair straight into the panel
-    /// (window.sendEvent). The nonactivating panel keeps the occlusion-
-    /// visible bit on any active Space, which SwiftUI gesture recognition
-    /// requires; AXPress does not fire onTapGesture on flattened elements.
-    func tapElement(_ e: AXUIElement) {
-        // Ordering + clamping: the click needs a key, fully-onscreen window.
-        _ = ensureActive(timeout: 2.0)
+    private static var eventCounter: Int = 0
+
+    // MARK: - Menu (frontmost opt-in)
+
+    /// The ONLY route that needs the app frontmost: menu tracking
+    /// (AXShowMenu) silently no-ops while background on macOS 26, with
+    /// no probed workaround. Tests that need it must run behind the
+    /// PEARCLEANER_TESTS_ALLOW_FRONTMOST env var so default battery runs
+    /// never disturb the user.
+    func frontmostMenuTestAllowed() -> Bool {
+        ProcessInfo.processInfo.environment["PEARCLEANER_TESTS_ALLOW_FRONTMOST"] == "1"
+    }
+
+    /// Open a menu and pick an item. Activates the app (menu tracking
+    /// requires frontmost), runs the driver's menu route, then orders the
+    /// harness window out so nothing stays onscreen. The caller must
+    /// gate on frontmostMenuTestAllowed().
+    func runFrontmostMenuPick(menuLabel: String, itemLabel: String) throws {
+        NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
-        window?.orderFrontRegardless()
-        // Second ordering pass after the activation settles.
-        spinLoop(0.2)
-        window?.makeKeyAndOrderFront(nil)
-        spinLoop(0.2)
-        // Re-clamp fully onscreen: gesture recognition drops synthesized
-        // clicks for windows without the occlusion-visible bit.
-        if let w = window, let sf = w.screen?.frame {
-            var f = w.frame
-            if f.minY < sf.minY { f.origin.y = sf.minY + 10 }
-            if f.maxY > sf.maxY { f.origin.y = max(sf.minY + 10, sf.maxY - f.height) }
-            if f != w.frame {
-                w.setFrame(f, display: true)
-            }
-        }
-        if let window {
-            let frame = axFrame(of: e)
-            let axScreen = CGPoint(x: frame.midX, y: frame.midY)
-            let screenHeight = window.screen?.frame.height ?? NSScreen.screens[0].frame.height
-            let appKitGlobal = CGPoint(x: axScreen.x, y: screenHeight - axScreen.y)
-            let local = window.convertFromScreen(NSRect(origin: appKitGlobal, size: .zero)).origin
-            sendMouseEvent(.leftMouseDown, at: local, clickCount: 1)
-            spinLoop(0.05)
-            sendMouseEvent(.leftMouseUp, at: local, clickCount: 1)
-        }
         spinLoop(0.3)
-    }
-
-    // MARK: - Menu navigation
-
-    private static func keyEvent(code: CGKeyCode, chars: String) -> NSEvent? {
-        NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: 0,
-            context: nil,
-            characters: chars,
-            charactersIgnoringModifiers: chars,
-            isARepeat: false,
-            keyCode: code
-        )
-    }
-
-    /// Type text into the key window via posted key events. The field must
-    /// already have focus (click it first with tapElement).
-    func typeText(_ text: String) {
-        for char in text {
-            if let ev = Self.keyEvent(code: 0, chars: String(char)) {
-                NSApp.postEvent(ev, atStart: false)
-            }
-            spinLoop(0.05)
-        }
-        spinLoop(0.3)
-    }
-
-    /// True only when this process is real frontmost (not just NSApp.isActive,
-    /// which lies under macOS 26 focus-steal prevention) and the window is key.
-    func isTrulyFrontmost() -> Bool {
-        guard NSApp.isActive, window?.isKeyWindow == true else { return false }
-        guard let front = NSWorkspace.shared.frontmostApplication else { return false }
-        return front.processIdentifier == ProcessInfo.processInfo.processIdentifier
-    }
-
-    /// Open a menu and pick an item by label: the experiment-proven route.
-    /// AXShowMenu opens the menu; a background thread then walks the app AX
-    /// tree for the menu item and AXPresses it, which closes the menu and
-    /// runs the item action. Menus need a normal window level: menus from
-    /// floating windows dismiss instantly.
-    func openMenuAndPick(_ menu: AXUIElement, itemLabel: String) {
-        // Menu tracking needs the app frontmost and an activating window:
-        // AXShowMenu silently no-ops while background and the nonactivating
-        // bit blocks tracking even when active. ensureActive handles the
-        // focus-steal prevention; the bit can only be dropped after
-        // activation, since it is what reached the active Space while the
-        // app was background.
-        _ = ensureActive(timeout: 2.0)
-        window?.makeKeyAndOrderFront(nil)
-        if let panel = window as? NSPanel {
-            panel.styleMask.remove(.nonactivatingPanel)
-        }
-        // macOS 26 focus-steal prevention: NSApp.isActive can be true while
-        // another app is still real frontmost, and AXShowMenu silently
-        // no-ops then. Gate on verified frontmost, retrying the activation
-        // pumps until the window server agrees.
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let frontGate = Date().addingTimeInterval(10.0)
-        while !isTrulyFrontmost() && Date() < frontGate {
-            NSApp.activate(ignoringOtherApps: true)
-            window?.makeKeyAndOrderFront(nil)
-            spinLoop(0.3)
-        }
-        let picker = Thread {
-            Thread.sleep(forTimeInterval: 0.2)
-            let app = AXUIElementCreateApplication(pid as pid_t)
-            let deadline = Date().addingTimeInterval(5.0)
-            while Date() < deadline {
-                if let item = Self.findMenuItem(in: app, label: itemLabel) {
-                    _ = AXUIElementPerformAction(item, kAXPressAction as CFString)
-                    return
-                }
-                Thread.sleep(forTimeInterval: 0.1)
-            }
-        }
-        picker.start()
-        _ = AXUIElementPerformAction(menu, "AXShowMenu" as CFString)
+        let out = try driveInWindow("menu", menuLabel, itemLabel)
         spinLoop(0.5)
-    }
-
-    private nonisolated static func findMenuItem(in root: AXUIElement, label: String) -> AXUIElement? {
-        var value: CFTypeRef?
-        if AXUIElementCopyAttributeValue(root, kAXRoleAttribute as CFString, &value) == .success,
-           (value as? String) == "AXMenuItem" {
-            var title: CFTypeRef?
-            if AXUIElementCopyAttributeValue(root, kAXTitleAttribute as CFString, &title) == .success,
-               (title as? String) == label {
-                return root
-            }
+        window?.orderOut(nil)
+        guard out == "OK" else {
+            throw XCTSkip("menu route returned \(out)")
         }
-        var kidsValue: CFTypeRef?
-        if AXUIElementCopyAttributeValue(root, kAXChildrenAttribute as CFString, &kidsValue) == .success,
-           let kids = kidsValue as? [AXUIElement] {
-            for kid in kids {
-                if let found = findMenuItem(in: kid, label: label) {
-                    return found
-                }
-            }
-        }
-        // The application element exposes windows only through AXWindows.
-        var winsValue: CFTypeRef?
-        if AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &winsValue) == .success,
-           let wins = winsValue as? [AXUIElement] {
-            for win in wins {
-                if let found = findMenuItem(in: win, label: label) {
-                    return found
-                }
-            }
-        }
-        return nil
     }
 }

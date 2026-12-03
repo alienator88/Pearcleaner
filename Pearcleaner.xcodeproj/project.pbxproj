@@ -210,6 +210,13 @@
 			);
 			target = C78121622BC892A000BE06BD /* FinderOpen */;
 		};
+		C7TEST00D2C0000000000000D /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				AXDriver.swift,
+			);
+			target = C7TEST0042C00000000000004 /* PearcleanerTests */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedGroupBuildPhaseMembershipExceptionSet section */
@@ -233,7 +240,7 @@
 		C7C693FC2E9D74D50081CF25 /* AppsUpdaterView */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = AppsUpdaterView; sourceTree = "<group>"; };
 		C7E1A5B22F0C3D1100B4A771 /* SpaceLens */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = SpaceLens; sourceTree = "<group>"; };
 		C7E1A5B32F0C3D1200B4A771 /* SpaceLens */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = SpaceLens; sourceTree = "<group>"; };
-		C7TEST0022C00000000000002 /* PearcleanerTests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = PearcleanerTests; sourceTree = "<group>"; };
+		C7TEST0022C00000000000002 /* PearcleanerTests */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (C7TEST00D2C0000000000000D /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = PearcleanerTests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */

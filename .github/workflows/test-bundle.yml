@@ -1,0 +1,35 @@
+name: Test bundle
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: test-bundle-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Compile and run PearcleanerTests
+    # Compiles the test bundle (the only machine that catches harness and
+    # AXDriver API drift) and runs the battery. CI runners own their screen,
+    # so the focus-free design is what makes the run safe; the frontmost
+    # menu test stays opt-in and skips by default.
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve SwiftPM dependencies
+        run: xcodebuild -project Pearcleaner.xcodeproj -scheme "Pearcleaner Debug" -resolvePackageDependencies -derivedDataPath "$RUNNER_TEMP/derived"
+
+      - name: Run tests
+        run: |
+          xcodebuild test \
+            -project Pearcleaner.xcodeproj \
+            -scheme "Pearcleaner Debug" \
+            -destination "platform=macOS" \
+            -only-testing:PearcleanerTests \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_IDENTITY=- CODE_SIGNING_REQUIRED=NO
