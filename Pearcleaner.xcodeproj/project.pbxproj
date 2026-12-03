@@ -685,6 +685,7 @@
 				C78D7B212D556F1A003DD49F /* AppPathsFetch.swift in Sources */,
 				C770D7DB2CE7C9AD00B3492A /* DevelopmentView.swift in Sources */,
 				C7DD000BDE00000100000002 /* DevEnvProcess.swift in Sources */,
+				C7DD000BDE00000100000009 /* DevEnvModels.swift in Sources */,
 				C7DD000BDE00000200000004 /* VMContainerInventory.swift in Sources */,
 				C7DD000BDE00000A00000019 /* VMContainerPresentation.swift in Sources */,
 				C7DD000BDE00000300000006 /* VMContainerView.swift in Sources */,
