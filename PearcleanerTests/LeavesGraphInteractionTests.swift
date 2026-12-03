@@ -33,6 +33,7 @@ final class LeavesGraphInteractionTests: XCTestCase {
     // MARK: - LeavesSection
 
     func testLeavesClearSearchButton() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.installedFormulae = [harness.makeInstalledPackage("wget", isCask: false)]
 
@@ -41,11 +42,13 @@ final class LeavesGraphInteractionTests: XCTestCase {
         // Type a query so the clear button materializes (the driver's
         // AXFocused handshake fires the binding even offscreen), then
         // press it.
-        XCTAssertTrue(try harness.typeIntoSearchField(placeholder: "Search...", text: "wget"))
+        let typed = try harness.typeIntoSearchField(placeholder: "Search...", text: "wget")
+        XCTAssertTrue(typed)
         guard try harness.waitForElement(containing: "Clear search", timeout: 3.0) else {
             throw XCTSkip("clear search button not materialized")
         }
-        XCTAssertTrue(try harness.press(containing: "Clear search"))
+        let pressed = try harness.press(containing: "Clear search")
+        XCTAssertTrue(pressed)
         harness.spinLoop(0.5)
     }
 
@@ -73,6 +76,7 @@ final class LeavesGraphInteractionTests: XCTestCase {
     }
 
     func testLeavesDetailsButtonSelectsPackage() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.installedFormulae = [harness.makeInstalledPackage("wget", isCask: false)]
         var selectedName = ""
@@ -86,32 +90,37 @@ final class LeavesGraphInteractionTests: XCTestCase {
             manager: manager
         )
 
-        XCTAssertTrue(try harness.press(containing: "Details for wget"))
+        let pressed = try harness.press(containing: "Details for wget")
+        XCTAssertTrue(pressed)
         harness.spinLoop(0.5)
         XCTAssertEqual(selectedName, "wget")
         XCTAssertEqual(selectedIsCask, false)
     }
 
     func testLeavesUninstallDirectNoConfirm() throws {
+        try throwIfDriverUnavailable()
         harness.setConfirmAlert(false)
         let manager = harness.makeManager()
         manager.installedFormulae = [harness.makeInstalledPackage("wget", isCask: false)]
 
         harness.host(LeavesSection(onPackageSelected: noopSelection), manager: manager)
 
-        XCTAssertTrue(try harness.press(containing: "Uninstall wget"))
+        let pressed = try harness.press(containing: "Uninstall wget")
+        XCTAssertTrue(pressed)
         harness.spinLoop(1.0)
         XCTAssertEqual(harness.controller.uninstallCalls, ["wget"])
     }
 
     func testLeavesUninstallConfirmAlertFlow() throws {
+        try throwIfDriverUnavailable()
         harness.setConfirmAlert(true)
         let manager = harness.makeManager()
         manager.installedFormulae = [harness.makeInstalledPackage("wget", isCask: false)]
 
         harness.host(LeavesSection(onPackageSelected: noopSelection), manager: manager)
 
-        XCTAssertTrue(try harness.press(containing: "Uninstall wget"))
+        let rowPressed = try harness.press(containing: "Uninstall wget")
+        XCTAssertTrue(rowPressed)
 
         // The confirm sheet holds a destructive "Uninstall" button; the
         // row button carries accessibilityLabel "Uninstall wget" while the
@@ -120,12 +129,14 @@ final class LeavesGraphInteractionTests: XCTestCase {
         guard try harness.waitForElement(containing: "Cancel", timeout: 3.0) else {
             throw XCTSkip("confirm sheet did not appear")
         }
-        XCTAssertTrue(try harness.pressExactRole("AXButton", label: "Uninstall"))
+        let confirmed = try harness.pressExactRole("AXButton", label: "Uninstall")
+        XCTAssertTrue(confirmed)
         harness.spinLoop(1.0)
         XCTAssertEqual(harness.controller.uninstallCalls, ["wget"])
     }
 
     func testLeavesUninstallErrorAlertFlow() throws {
+        try throwIfDriverUnavailable()
         harness.setConfirmAlert(true)
         harness.controller.uninstallError = HomebrewError.commandFailed("boom")
         let manager = harness.makeManager()
@@ -133,12 +144,14 @@ final class LeavesGraphInteractionTests: XCTestCase {
 
         harness.host(LeavesSection(onPackageSelected: noopSelection), manager: manager)
 
-        XCTAssertTrue(try harness.press(containing: "Uninstall wget"))
+        let rowPressed = try harness.press(containing: "Uninstall wget")
+        XCTAssertTrue(rowPressed)
 
         guard try harness.waitForElement(containing: "Cancel", timeout: 3.0) else {
             throw XCTSkip("confirm sheet did not appear")
         }
-        XCTAssertTrue(try harness.pressExactRole("AXButton", label: "Uninstall"))
+        let confirmed = try harness.pressExactRole("AXButton", label: "Uninstall")
+        XCTAssertTrue(confirmed)
         harness.spinLoop(1.0)
         XCTAssertEqual(harness.controller.uninstallCalls, ["wget"])
 
@@ -146,11 +159,13 @@ final class LeavesGraphInteractionTests: XCTestCase {
         guard try harness.waitForElement(containing: "Couldn't uninstall", timeout: 3.0) else {
             throw XCTSkip("error alert did not appear")
         }
-        XCTAssertTrue(try harness.press(containing: "OK"))
+        let dismissed = try harness.press(containing: "OK")
+        XCTAssertTrue(dismissed)
         harness.spinLoop(0.5)
     }
 
     func testLeavesRowHover() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.installedFormulae = [harness.makeInstalledPackage("wget", isCask: false)]
 
@@ -181,6 +196,7 @@ final class LeavesGraphInteractionTests: XCTestCase {
     }
 
     func testLeavesUninstallConfirmAlertListsDependents() throws {
+        try throwIfDriverUnavailable()
         harness.setConfirmAlert(true)
         let manager = harness.makeManager()
         // openssl@3 has wget depending on it in the fixture graph, so the
@@ -190,13 +206,15 @@ final class LeavesGraphInteractionTests: XCTestCase {
 
         harness.host(LeavesSection(onPackageSelected: noopSelection), manager: manager)
 
-        XCTAssertTrue(try harness.press(containing: "Uninstall openssl@3"))
+        let rowPressed = try harness.press(containing: "Uninstall openssl@3")
+        XCTAssertTrue(rowPressed)
 
         // The confirm alert names the packages that depend on openssl@3.
         guard try harness.waitForElement(containing: "1 installed package depends on it", timeout: 3.0) else {
             throw XCTSkip("dependents message not found")
         }
-        XCTAssertTrue(try harness.press(containing: "Cancel"))
+        let cancelled = try harness.press(containing: "Cancel")
+        XCTAssertTrue(cancelled)
         harness.spinLoop(0.5)
         XCTAssertEqual(harness.controller.uninstallCalls, [])
     }
@@ -227,6 +245,7 @@ final class LeavesGraphInteractionTests: XCTestCase {
     }
 
     func testGraphNodeTapSelectsPackage() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.dependencyGraph = makeGraph()
         var selectedName = ""
@@ -243,25 +262,32 @@ final class LeavesGraphInteractionTests: XCTestCase {
         guard try harness.waitForElement(containing: "wget, 1.0", timeout: 3.0) else {
             throw XCTSkip("graph node not found")
         }
-        XCTAssertTrue(try harness.press(containing: "wget, 1.0"))
+        let pressed = try harness.press(containing: "wget, 1.0")
+        XCTAssertTrue(pressed)
         harness.spinLoop(0.5)
         XCTAssertEqual(selectedName, "wget")
     }
 
     func testGraphThreeLevelRecursionAndMissingDep() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.dependencyGraph = makeGraph()
 
         harness.host(DependencyGraphSection(onPackageSelected: noopSelection), manager: manager)
 
         // Depth 3 plus the missing-dependency node render.
-        XCTAssertTrue(try harness.waitForElement(containing: "wget, 1.0", timeout: 3.0))
-        XCTAssertTrue(try harness.elementExists(containing: "openssl@3", timeout: 1.0))
-        XCTAssertTrue(try harness.elementExists(containing: "ca-certificates", timeout: 1.0))
-        XCTAssertTrue(try harness.elementExists(containing: "nonexistent-dep", timeout: 1.0))
+        let rootShown = try harness.waitForElement(containing: "wget, 1.0", timeout: 3.0)
+        XCTAssertTrue(rootShown)
+        let level1 = try harness.elementExists(containing: "openssl@3", timeout: 1.0)
+        XCTAssertTrue(level1)
+        let level2 = try harness.elementExists(containing: "ca-certificates", timeout: 1.0)
+        XCTAssertTrue(level2)
+        let missing = try harness.elementExists(containing: "nonexistent-dep", timeout: 1.0)
+        XCTAssertTrue(missing)
     }
 
     func testGraphTryAgainReloads() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.hasLoadedGraph = false
         manager.graphLoadFailed = true
@@ -275,7 +301,8 @@ final class LeavesGraphInteractionTests: XCTestCase {
         guard try harness.waitForElement(containing: "Try Again", timeout: 3.0) else {
             throw XCTSkip("Try Again button not found")
         }
-        XCTAssertTrue(try harness.press(containing: "Try Again"))
+        let firstPress = try harness.press(containing: "Try Again")
+        XCTAssertTrue(firstPress)
         harness.spinLoop(1.0)
         // Still failing: reload with a nil graph keeps the error view.
         XCTAssertNil(manager.dependencyGraph)
@@ -285,7 +312,8 @@ final class LeavesGraphInteractionTests: XCTestCase {
         guard try harness.waitForElement(containing: "Try Again", timeout: 2.0) else {
             throw XCTSkip("Try Again button gone after failed reload")
         }
-        XCTAssertTrue(try harness.press(containing: "Try Again"))
+        let secondPress = try harness.press(containing: "Try Again")
+        XCTAssertTrue(secondPress)
         harness.spinLoop(1.0)
         XCTAssertEqual(manager.dependencyGraph?.packages.count, 3)
     }
@@ -304,20 +332,24 @@ final class LeavesGraphInteractionTests: XCTestCase {
     }
 
     func testGraphClearSearchButton() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.dependencyGraph = makeGraph()
 
         harness.host(DependencyGraphSection(onPackageSelected: noopSelection), manager: manager)
 
-        XCTAssertTrue(try harness.typeIntoSearchField(placeholder: "Search packages or dependencies...", text: "wget"))
+        let typed = try harness.typeIntoSearchField(placeholder: "Search packages or dependencies...", text: "wget")
+        XCTAssertTrue(typed)
         guard try harness.waitForElement(containing: "Clear search", timeout: 3.0) else {
             throw XCTSkip("clear search button not materialized")
         }
-        XCTAssertTrue(try harness.press(containing: "Clear search"))
+        let pressed = try harness.press(containing: "Clear search")
+        XCTAssertTrue(pressed)
         harness.spinLoop(0.5)
     }
 
     func testGraphNodeHover() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.dependencyGraph = makeGraph()
 

@@ -153,12 +153,15 @@ enum AXDriverTool {
 
 /// Cross-process driver trust: the axdriver binary needs its own
 /// Accessibility grant (a host grant does not transfer to a child
-/// process). First use prompts once and waits; later calls are instant.
+/// process). Once a trust attempt fails there is nothing a re-run can
+/// fix, so every later driver call skips instantly instead of retrying
+/// the prompt wait.
 enum AXDriverTrust {
-    private static var prompted = false
+    private static var trustDenied = false
 
     /// Returns the tool path once the driver is trusted, nil on denial.
     static func ensureTrusted(tool: URL, pid: pid_t) throws -> Bool {
+        guard !trustDenied else { return false }
         let process = Process()
         process.executableURL = tool
         process.arguments = ["trust", "\(pid)", "-", "-"]
@@ -168,11 +171,26 @@ enum AXDriverTrust {
         process.waitUntilExit()
         let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        prompted = true
-        return out == "GRANTED" || process.terminationStatus == 0
+        trustDenied = out != "GRANTED"
+        return !trustDenied
     }
 
-    static func needsPrompt() -> Bool { !prompted }
+    /// True while the first trust attempt can still succeed (used by tests
+    /// to decide whether to try driving at all).
+    static func trustPending() -> Bool { !trustDenied }
+}
+
+/// The battery's environmental skip: no driver trust (unattended runner
+/// where nobody can approve the prompt) or an explicit opt-out. Thrown as
+/// XCTSkip from a straight `try` so the attempt is recorded as a skip,
+/// never as a failure.
+func throwIfDriverUnavailable() throws {
+    if ProcessInfo.processInfo.environment["PEARCLEANER_TESTS_SKIP_AX"] == "1" {
+        throw XCTSkip("PEARCLEANER_TESTS_SKIP_AX=1 set; skipping driver battery")
+    }
+    if !AXDriverTrust.trustPending() {
+        throw XCTSkip("axdriver binary was not granted Accessibility trust")
+    }
 }
 
 @MainActor
@@ -276,6 +294,10 @@ final class InteractionHarness: NSObject {
         let tool = try AXDriverTool.toolURL()
         var out = try runTool(tool, arguments: arguments)
         if out == "UNTRUSTED" {
+            // Straight `try`, never wrapped in XCTAssertTrue at call sites:
+            // XCTSkip must reach the test runner directly, or the runner
+            // records the test as failed instead of skipped (errorCode 106,
+            // observed on CI).
             guard try AXDriverTrust.ensureTrusted(tool: tool, pid: myPid) else {
                 throw XCTSkip("axdriver binary was not granted Accessibility trust")
             }
