@@ -121,8 +121,8 @@ actor SpaceLensScanner {
         // Files are measured, never queued; packages stay atomic tiles at any depth.
         var frontier: [SpaceLensNode] = []
 
-        // Depth 1 wave over the target's own entries. Same wave shape as scan();
-        // separate because frontier bookkeeping differs.
+        // Depth 1 wave over the target's own entries. The frontier bookkeeping
+        // differs from deeper waves, so the loop stays separate.
         let entries = Self.topLevelEntries(of: target, fm: fm)
         var index = 0
         let waveSize = 8
