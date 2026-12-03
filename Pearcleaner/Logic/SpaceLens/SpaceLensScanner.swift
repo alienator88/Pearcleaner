@@ -80,78 +80,12 @@ actor SpaceLensScanner {
         gen <= cancelledThrough
     }
 
-    // MARK: Unprivileged scan
+    // MARK: Breadth-first scan
 
-    // Walks the target's top level in parallel waves. Walkers build `maxDepth` levels of
-    // the tree in a single traversal and publish partial subtrees while they run, so the
-    // first levels fill in before the deep ones finish.
-    func scan(target: URL, isFullDisk: Bool, maxDepth: Int = 1,
-              onPartialTree: ((SpaceLensNode) async -> Void)? = nil) async -> SpaceLensNode {
-        generation += 1
-        let gen = generation
-        let skipFirmlinks = isFullDisk || target.path == "/"
-        let fm = FileManager.default
-
-        var rootName = target.lastPathComponent
-        if target.path == "/" || isFullDisk {
-            let values = try? target.resourceValues(forKeys: [.volumeNameKey])
-            rootName = values?.volumeName ?? "Macintosh HD"
-        }
-
-        guard Self.isDirectory(url: target, fm: fm) else {
-            var fileRoot = SpaceLensNode(url: target, name: rootName, isProtected: Self.isProtectedRoot(target.path))
-            fileRoot.size = await Self.allocatedSize(url: target) ?? 0
-            return fileRoot
-        }
-
-        // Publish a usable root before the walk so the UI has a target to show
-        await onPartialTree?(SpaceLensNode(url: target, name: rootName, isProtected: Self.isProtectedRoot(target.path)))
-
-        let entries = Self.topLevelEntries(of: target, fm: fm)
-        let state = PartialState()
-        var index = 0
-        let waveSize = 8
-
-        while index < entries.count, !Task.isCancelled, !isCancelled(gen) {
-            let wave = entries[index..<min(index + waveSize, entries.count)]
-            index += wave.count
-
-            await withTaskGroup(of: SpaceLensNode.self) { group in
-                for entry in wave {
-                    group.addTask {
-                        if entry.isDir {
-                            // Packages (.app bundles) measure recursively but stay one
-                            // atomic tile; plain directories expose their levels
-                            let depth = entry.isPackage ? 0 : maxDepth
-                            return await Self.walkDirectory(url: entry.url, skipFirmlinks: skipFirmlinks, maxDepth: depth) { partial in
-                                state.record(partial: partial)
-                                await Self.publishSnapshot(target: target, rootName: rootName,
-                                                           state: state, onPartialTree: onPartialTree)
-                            }
-                        }
-                        return SpaceLensNode(url: entry.url,
-                                             size: await Self.allocatedSize(url: entry.url) ?? 0,
-                                             isPackage: entry.isPackage)
-                    }
-                }
-                for await node in group {
-                    if node.accessError == "cancelled" { break }
-                    state.record(completion: node)
-                    await Self.publishSnapshot(target: target, rootName: rootName,
-                                               state: state, onPartialTree: onPartialTree)
-                }
-            }
-        }
-
-        return state.finalRoot(target: target, rootName: rootName)
-    }
-
-    // MARK: Breadth-first scan (queue)
-
-    // Level-synchronous variant of scan() for the scan queue and general scans:
-    // depth 1 fully completes (its folders measured wave by wave) before depth 2
-    // starts, and so on. Cancelling between levels leaves every finished level
-    // fully measured, and the published tree grows one ring at a time.
+    // Level-synchronous walk for every scan (queue or direct): depth 1 fully
+    // completes (its folders measured wave by wave) before depth 2 starts, and
+    // so on. Cancelling between levels leaves every finished level fully
+    // measured, and the published tree grows one ring at a time.
     //
     // Each depth is a wave of walker tasks over the folders the previous level
     // discovered. walkDirectory(maxDepth: 1) measures a folder's whole subtree
@@ -297,50 +231,6 @@ actor SpaceLensScanner {
         }
 
         return root
-    }
-
-    // Thread-safe accumulation of walker results shared by the parallel group tasks
-    final class PartialState: @unchecked Sendable {
-        private let lock = NSLock()
-        private var completed: [SpaceLensNode] = []
-        private var running: [String: SpaceLensNode] = [:]
-
-        func record(partial: SpaceLensNode) {
-            lock.lock()
-            running[partial.url.path] = partial
-            lock.unlock()
-        }
-
-        func record(completion: SpaceLensNode) {
-            lock.lock()
-            completed.append(completion)
-            running.removeValue(forKey: completion.url.path)
-            lock.unlock()
-        }
-
-        var children: [SpaceLensNode] {
-            lock.lock()
-            defer { lock.unlock() }
-            return completed + Array(running.values)
-        }
-
-        func finalRoot(target: URL, rootName: String) -> SpaceLensNode {
-            var root = SpaceLensNode(url: target, name: rootName, isProtected: SpaceLensScanner.isProtectedRoot(target.path))
-            root.children = children
-            root.size = root.children.reduce(Int64(0)) { $0 + $1.size }
-            return root.sortedBySize()
-        }
-    }
-
-    nonisolated private static func publishSnapshot(target: URL, rootName: String,
-                                                    state: PartialState,
-                                                    onPartialTree: ((SpaceLensNode) async -> Void)?) async {
-        var root = SpaceLensNode(url: target, name: rootName, isProtected: isProtectedRoot(target.path))
-        // Walker partials and completions arrive pre-sorted at every level, so ranking
-        // the top children here is all the merge needs
-        root.children = state.children.sorted { $0.size > $1.size }
-        root.size = root.children.reduce(Int64(0)) { $0 + $1.size }
-        await onPartialTree?(root)
     }
 
     // Rescans a single subtree. Returns nil only when the path is gone; files come
