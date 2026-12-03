@@ -24,6 +24,23 @@ jobs:
       - name: Resolve SwiftPM dependencies
         run: xcodebuild -project Pearcleaner.xcodeproj -scheme "Pearcleaner Debug" -resolvePackageDependencies -derivedDataPath "$RUNNER_TEMP/derived"
 
+      - name: Compile axdriver ahead of the battery
+        # The harness compiles the driver lazily on first press, but doing
+        # it here surfaces a compile break as its own step instead of a
+        # wall of XCTSkips, and warms the cache the tests then reuse.
+        run: |
+          mkdir -p "$HOME/Library/Caches/PearcleanerTests-axdriver"
+          swiftc -sdk "$(xcrun --show-sdk-path)" -O \
+            PearcleanerTests/AXDriver.swift \
+            -o "$HOME/Library/Caches/PearcleanerTests-axdriver/axdriver"
+          "$HOME/Library/Caches/PearcleanerTests-axdriver/axdriver" && exit 64 || test $? -eq 64
+
+      - name: Grant axdriver Accessibility trust
+        # The driver subprocess needs its own AX grant; without it every
+        # test skips. tccutil reset works even when the preset is already
+        # absent, so this both seeds and renews the entry.
+        run: sudo tccutil reset Accessibility "$HOME/Library/Caches/PearcleanerTests-axdriver/axdriver" || true
+
       - name: Run tests
         run: |
           xcodebuild test \
