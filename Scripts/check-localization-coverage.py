@@ -69,7 +69,12 @@ def placeholders(literal):
 
 def repl_expr(expr):
     # Int-valued expressions seen in the codebase
-    if re.fullmatch(r"\s*(?:pendingLevels \?\? levels|levels|viewModel\.runningChildScanCount)\s*", expr):
+    if re.fullmatch(
+        r"\s*(?:pendingLevels \?\? levels|levels|level|viewModel\.runningChildScanCount"
+        r"|viewModel\.scanQueue\.totalActive|viewModel\.scanQueue\.items\.count"
+        r"|viewModel\.scanningLevel \?\? 1|item\.maxDepth)\s*",
+        expr,
+    ):
         return "%lld"
     return "%@"
 

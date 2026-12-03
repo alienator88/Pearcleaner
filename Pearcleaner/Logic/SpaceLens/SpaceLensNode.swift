@@ -86,6 +86,37 @@ struct SpaceLensNode: Identifiable, Sendable {
         return node
     }
 
+    // Batch form of replacing(nodeID:with:) for level waves: one traversal swaps
+    // every expanded folder in the map and threads each delta up its own ancestor
+    // chain, so a wave with thousands of folders still costs one tree walk.
+    func replacing(_ replacements: [UUID: SpaceLensNode]) -> SpaceLensNode {
+        var changed = false
+        return replacing(replacements, changed: &changed)
+    }
+
+    private func replacing(_ replacements: [UUID: SpaceLensNode], changed: inout Bool) -> SpaceLensNode {
+        if let replacement = replacements[id] {
+            changed = true
+            return replacement
+        }
+        var node = self
+        var anyChanged = false
+        var delta: Int64 = 0
+        var newChildren: [SpaceLensNode] = []
+        newChildren.reserveCapacity(children.count)
+        for child in children {
+            let newChild = child.replacing(replacements, changed: &anyChanged)
+            delta += newChild.size - child.size
+            newChildren.append(newChild)
+        }
+        if anyChanged {
+            node.children = newChildren
+            node.size += delta
+            changed = true
+        }
+        return node
+    }
+
     func sortedBySize() -> SpaceLensNode {
         var node = self
         node.children = node.children

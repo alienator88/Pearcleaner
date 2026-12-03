@@ -1,9 +1,12 @@
 ### What's New
 
+- [x] Space Lens: picking a folder or Full Disk while another scan runs parks it in a visible queue instead of stomping the live scan; each waiting folder lists its levels, can be removed individually or cleared with Remove all, and starts breadth-first when the current scan lands, with Level X of Y in the scan banner
 - [x] Interaction tests no longer fight the user for focus: views host in offscreen windows, and a tiny cross-process AX driver (compiled once on first run) does the pressing and typing, so the battery runs fully in the background; only the sort-menu test still needs frontmost and is skipped unless PEARCLEANER_TESTS_ALLOW_FRONTMOST=1. CI now compiles and runs the PearcleanerTests bundle on every PR.
 - [x] Docker and VM runtimes are now first-class development tools: their entities (images, containers, volumes, networks, build cache, VMs) merge into the same environments list as every other tool, share one sort and the search bar, and appear in the environment menu; zero-size items like docker networks list too
 - [x] Docker networks listed with their driver, and only user-defined networks offer removal (bridge/host/none are builtin and never removable)
 - [x] Development catalog extended with Ansible, Bun, Colima (own environment, no longer under Docker), GitHub CLI, Jadx, LLVM, Neovim, PowerShell, Terragrunt, Tree-sitter, TypeScript, yt-dlp, plus pip/pipx cache paths
+=======
+- [x] Space Lens: picking a folder or Full Disk while another scan runs parks it in a visible queue instead of stomping the live scan; each waiting folder lists its levels, can be removed individually or cleared with Remove all, and starts breadth-first when the current scan lands, with Level X of Y in the scan banner
 - [x] Standalone test harness (TestsPackages/VMContainerCoverage) drives the VM/container listing code to full llvm-cov coverage with scripted CLI environments, no real runtime installs needed
 - [x] VM and container runtimes scan in parallel and stream into the Development list as their own collapsible sections (Docker, Colima, Lima, OrbStack, UTM, minikube), collapsed by default, sharing the path sort options and the search bar; a slow docker daemon delays only its own section, with a loading header and scan row until it lands
 - [x] Space Lens: right-click a folder tile to rescan just that subtree. The fresh figure replaces the old one and ancestors rebalance without a full re-measure
