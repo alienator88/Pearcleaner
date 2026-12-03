@@ -17,6 +17,7 @@ struct VMContainerGroup: Identifiable {
         case images = "Images"
         case containers = "Containers"
         case volumes = "Volumes"
+        case networks = "Networks"
         case buildCache = "Build Cache"
         case machines = "VMs"
 
@@ -96,6 +97,7 @@ struct VMContainerGroup: Identifiable {
             case .images: return "img"
             case .containers: return "ctr"
             case .volumes: return "vol"
+            case .networks: return "net"
             case .buildCache: return "bld"
             case .machines: return "vm"
             }
@@ -292,6 +294,30 @@ enum VMContainerScanner {
                 stopCommand: nil,
                 hostPath: nil
             ))
+        }
+
+        // Networks hold no files of their own; list them anyway so the
+        // section is complete, but only user-defined ones can be removed.
+        if let lsOut = env.run(docker, ["network", "ls", "--format", "{{.Name}}\t{{.Driver}}"], 10) {
+            for line in lsOut.split(separator: "\n") {
+                let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+                guard let name = parts.first, !name.isEmpty else { continue }
+                let driver = parts.count > 1 ? parts[1] : nil
+                let builtin = ["bridge", "host", "none"].contains(name)
+                items.append(VMContainerGroup.Item(
+                    kind: .networks,
+                    name: name,
+                    detail: driver,
+                    sizeBytes: 0,
+                    provisionedBytes: nil,
+                    isRunning: false,
+                    safety: .cache,
+                    tool: "docker",
+                    deleteCommand: builtin ? nil : [docker, "network", "rm", name],
+                    stopCommand: nil,
+                    hostPath: nil
+                ))
+            }
         }
 
         // The VM disk holds every docker artifact. Colima/OrbStack sections show

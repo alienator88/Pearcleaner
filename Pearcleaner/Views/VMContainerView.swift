@@ -3,72 +3,62 @@
 //  Pearcleaner
 //
 //  Development view sections for VM and container runtimes. Each tool's
-//  group renders as a collapsible entry in the environments list, sorted
-//  by the shared development sort option. Deleting runs the tool's own
-//  CLI (after confirmation), or trashes UTM bundles; file paths reuse
-//  the app's FileManagerUndo trash flow.
+//  group renders inside the merged environment box in the environments
+//  list, sorted by the shared development sort option. Deleting runs the
+//  tool's own CLI (after confirmation), or trashes UTM bundles; file paths
+//  reuse the app's FileManagerUndo trash flow.
 //
 
 import SwiftUI
 
-/// One runtime's collapsible section in the Development list.
-struct VMContainerGroupView: View {
+/// Entity rows of one VM/container group: sections in catalog order, the
+/// trailing note or safety warning, no GroupBox of its own so the merged
+/// environment box owns the header, collapse state and aggregate size.
+struct VMContainerGroupContentView: View {
     @Environment(\.colorScheme) var colorScheme
     let group: VMContainerGroup
     let sortOption: DevSortOption
-    let isCollapsed: Bool
-    let onToggle: () -> Void
     let onItemDeleted: () -> Void
 
-    private var sectionTitle: String { VMContainerPresentation.sectionTitle(for: group) }
-
-    private func sortedItems(_ items: [VMContainerGroup.Item]) -> [VMContainerGroup.Item] {
-        VMContainerPresentation.sortedItems(items, by: sortOption)
-    }
-
     var body: some View {
-        GroupBox {
-            if !isCollapsed {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(VMContainerGroup.Section.allCases) { section in
-                        let sectionItems = sortedItems(group.items.filter { $0.kind == section })
-                        if !sectionItems.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(section.rawValue)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                                ForEach(sectionItems) { item in
-                                    VMContainerItemRow(item: item) {
-                                        onItemDeleted()
-                                    }
-                                }
+        VStack(alignment: .leading, spacing: 8) {
+            // Backend tells same-named tools apart (docker context colima vs
+            // Docker Desktop); it only needs showing when it differs.
+            if !group.backend.isEmpty, group.backend != group.tool {
+                Text(verbatim: group.backend)
+                    .font(.caption2)
+                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+            }
+
+            ForEach(VMContainerGroup.Section.allCases) { section in
+                let sectionItems = VMContainerPresentation.sortedItems(group.items.filter { $0.kind == section }, by: sortOption)
+                if !sectionItems.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(section.rawValue)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                        ForEach(sectionItems) { item in
+                            VMContainerItemRow(item: item) {
+                                onItemDeleted()
                             }
                         }
                     }
-
-                    if group.items.isEmpty, let note = group.note {
-                        Text(note)
-                            .font(.caption)
-                            .italic()
-                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                    } else if !group.items.isEmpty {
-                        Text("Deleting a VM disk or volume is irreversible and removes everything inside it. Cleaning docker from inside a VM does not shrink the VM disk file.")
-                            .font(.caption2)
-                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                 }
-                .padding(.vertical, 4)
-                .transition(.opacity)
+            }
+
+            if group.items.isEmpty, let note = group.note {
+                Text(note)
+                    .font(.caption)
+                    .italic()
+                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+            } else if !group.items.isEmpty {
+                Text("Deleting a VM disk or volume is irreversible and removes everything inside it. Cleaning docker from inside a VM does not shrink the VM disk file.")
+                    .font(.caption2)
+                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .groupBoxStyle(.collapsible(
-            icon: group.toolIcon,
-            title: sectionTitle,
-            count: group.items.count,
-            isCollapsed: isCollapsed,
-            onToggle: onToggle
-        ))
+        .padding(.vertical, 4)
     }
 }
 

@@ -69,6 +69,7 @@ let package = Package(
             sources: [
                 "Pearcleaner/Logic/VMContainerInventory.swift",
                 "Pearcleaner/Logic/VMContainerPresentation.swift",
+                "Pearcleaner/Logic/DevEnvModels.swift",
                 "Pearcleaner/Logic/DevEnvProcess.swift",
                 "Pearcleaner/Logic/ProcessEnv.swift",
                 "Shared/UserProcessEnvironment.swift"
