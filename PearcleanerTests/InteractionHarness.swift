@@ -360,7 +360,14 @@ final class InteractionHarness: NSObject {
     /// performs the AXFocused handshake that fires the SwiftUI binding.
     @discardableResult
     func typeIntoSearchField(placeholder: String, text: String, timeout: TimeInterval = 5.0) throws -> Bool {
-        return try driveInWindow("type-placeholder", placeholder, text) == "OK"
+        let deadline = Date().addingTimeInterval(timeout)
+        var output = ""
+        while true {
+            output = try driveInWindow("type-placeholder", placeholder, text)
+            if !output.hasPrefix("MISSING") || Date() >= deadline { break }
+            spinLoop(min(0.1, deadline.timeIntervalSinceNow))
+        }
+        return output.hasPrefix("OK")
     }
 
     /// True when some element's label contains the text.
