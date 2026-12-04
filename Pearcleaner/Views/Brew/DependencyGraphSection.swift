@@ -390,11 +390,19 @@ private struct GraphNodeView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(GraphEngine.accessibilityText(for: package))
         .accessibilityHint("Opens package details")
+        .accessibilityAction(.default) {
+            selectPackage()
+        }
+        .accessibilityAddTraits(.isButton)
         .contentShape(Rectangle())
         .onTapGesture {
-            let searchResult = GraphEngine.convertToSearchResult(package)
-            onPackageSelected(searchResult, package.isCask)
+            selectPackage()
         }
+    }
+
+    private func selectPackage() {
+        let searchResult = GraphEngine.convertToSearchResult(package)
+        onPackageSelected(searchResult, package.isCask)
     }
 }
 

@@ -47,7 +47,7 @@ final class LeavesGraphInteractionTests: XCTestCase {
         guard try harness.waitForElement(containing: "Clear search", timeout: 3.0) else {
             throw XCTSkip("clear search button not materialized")
         }
-        let pressed = try harness.press(containing: "Clear search")
+        let pressed = try harness.pressExactRole("AXButton", label: "Clear search")
         XCTAssertTrue(pressed)
         harness.spinLoop(0.5)
     }
@@ -213,7 +213,7 @@ final class LeavesGraphInteractionTests: XCTestCase {
         guard try harness.waitForElement(containing: "1 installed package depends on it", timeout: 3.0) else {
             throw XCTSkip("dependents message not found")
         }
-        let cancelled = try harness.press(containing: "Cancel")
+        let cancelled = try harness.pressExactRole("AXButton", label: "Cancel")
         XCTAssertTrue(cancelled)
         harness.spinLoop(0.5)
         XCTAssertEqual(harness.controller.uninstallCalls, [])
@@ -347,7 +347,7 @@ final class LeavesGraphInteractionTests: XCTestCase {
         guard try harness.waitForElement(containing: "Clear search", timeout: 3.0) else {
             throw XCTSkip("clear search button not materialized")
         }
-        let pressed = try harness.press(containing: "Clear search")
+        let pressed = try harness.pressExactRole("AXButton", label: "Clear search")
         XCTAssertTrue(pressed)
         harness.spinLoop(0.5)
     }

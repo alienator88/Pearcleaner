@@ -290,7 +290,7 @@ final class InteractionHarness: NSObject {
     /// cannot shadow results. On first-ever driver use the binary is
     /// untrusted; route it through the trust flow (one prompt) once.
     @discardableResult
-    private func drive(_ arguments: String..., wait: TimeInterval? = nil) throws -> String {
+    private func drive(_ arguments: [String], wait: TimeInterval? = nil) throws -> String {
         let tool = try AXDriverTool.toolURL()
         var out = try runTool(tool, arguments: arguments)
         if out == "UNTRUSTED" {
@@ -321,7 +321,12 @@ final class InteractionHarness: NSObject {
     }
 
     private func driveInWindow(_ routeAndArgs: String...) throws -> String {
-        try drive(routeAndArgs[0], "\(myPid)", window?.title ?? "-", routeAndArgs[1])
+        guard let route = routeAndArgs.first else {
+            throw NSError(domain: "InteractionHarness", code: 4,
+                          userInfo: [NSLocalizedDescriptionKey: "Missing AX driver route"])
+        }
+        let arguments = [route, "\(myPid)", window?.title ?? "-"] + Array(routeAndArgs.dropFirst())
+        return try drive(arguments)
     }
 
     /// Press the first element whose label contains the text. Cross-process
