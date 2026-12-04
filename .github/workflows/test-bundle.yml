@@ -124,3 +124,16 @@ jobs:
             -only-testing:PearcleanerTests \
             -derivedDataPath "$RUNNER_TEMP/derived" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_IDENTITY=- CODE_SIGNING_REQUIRED=NO
+
+      - name: Capture TCC accessibility decisions
+        if: always()
+        # The grant works for a driver launched from bash but not from the
+        # XCTest host. Capture tccd's decision records from the test window
+        # so the next fix targets the responsible client, not a guess.
+        run: |
+          set +e
+          sudo log show --last 15m --style compact \
+            --predicate 'process == "tccd" AND subsystem == "com.apple.TCC"' 2>/dev/null \
+            | grep -Ei 'accessibility|responsible|deny|prompt|Pearcleaner|axdriver|kTCCService' \
+            | tail -100
+          exit 0
