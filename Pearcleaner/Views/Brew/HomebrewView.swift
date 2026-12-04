@@ -191,6 +191,11 @@ struct HomebrewView: View {
                     .spring(response: 0.4, dampingFraction: 0.8),
                     value: consoleManager.showConsole)
                 .task {
+                    // Never run the brew/git subprocess chains when the process
+                    // hosts XCTest: the runner injects XCTestConfigurationFilePath,
+                    // and these parallel loaders re-render HomebrewController state
+                    // on every test render, which wedges the test host on CI.
+                    guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
                     // Load other data in parallel (installed packages loaded in SearchInstallSection)
                     async let taps: Void = brewManager.loadTaps()
                     async let version: Void = brewManager.loadBrewVersion()

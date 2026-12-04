@@ -127,6 +127,9 @@ struct DependencyGraphSection: View {
         }
         .task {
             // Load graph on first visit; leaves list handles its own data
+            // Skip under XCTest: loadDependencyGraph shells out to brew and the
+            // test host has no real Homebrew workflow to serve it.
+            guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
             if !brewManager.hasLoadedGraph {
                 await brewManager.loadDependencyGraph()
             }

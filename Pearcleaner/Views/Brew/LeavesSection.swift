@@ -231,6 +231,9 @@ struct LeavesSection: View {
         }
         .task {
             // Trigger load if Browse never ran (e.g. deep link straight to Leaves)
+            // Skip under XCTest: loadInstalledPackages shells out to brew list and
+            // the test host has no real Homebrew workflow to serve it.
+            guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
             if !brewManager.hasLoadedInstalledPackages {
                 await brewManager.loadInstalledPackages()
             }
