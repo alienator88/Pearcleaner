@@ -329,12 +329,20 @@ final class InteractionHarness: NSObject {
         return try drive(arguments)
     }
 
+    private func traceDriverResult(route: String, arguments: [String], output: String, always: Bool = false) {
+        guard always || output != "OK" else { return }
+        let message = "[axdriver] route=\(route) window=\(window?.title ?? "-") args=\(arguments) stdout=\(output)\n"
+        FileHandle.standardError.write(Data(message.utf8))
+    }
+
     /// Press the first element whose label contains the text. Cross-process
     /// AXPress works while background, even on offscreen windows (probed).
     @discardableResult
     func press(containing text: String, timeout: TimeInterval = 5.0) throws -> Bool {
         try waitForElement(containing: text, timeout: timeout)
-        return try driveInWindow("press", text) == "OK"
+        let output = try driveInWindow("press", text)
+        traceDriverResult(route: "press", arguments: [text], output: output)
+        return output == "OK"
     }
 
     /// Press the exact-role exact-label element (confirm-sheet buttons
@@ -342,7 +350,9 @@ final class InteractionHarness: NSObject {
     @discardableResult
     func pressExactRole(_ role: String, label: String, timeout: TimeInterval = 5.0) throws -> Bool {
         try waitForElement(containing: label, timeout: timeout)
-        return try driveInWindow("press-role", role, label) == "OK"
+        let output = try driveInWindow("press-role", role, label)
+        traceDriverResult(route: "press-role", arguments: [role, label], output: output)
+        return output == "OK"
     }
 
     /// AX screen-space frame (top-left origin) of the first element whose
@@ -367,6 +377,11 @@ final class InteractionHarness: NSObject {
             if !output.hasPrefix("MISSING") || Date() >= deadline { break }
             spinLoop(min(0.1, deadline.timeIntervalSinceNow))
         }
+        if output.hasPrefix("MISSING") {
+            let tree = try driveInWindow("tree")
+            traceDriverResult(route: "tree", arguments: [], output: tree, always: true)
+        }
+        traceDriverResult(route: "type-placeholder", arguments: [placeholder, text], output: output, always: true)
         return output.hasPrefix("OK")
     }
 

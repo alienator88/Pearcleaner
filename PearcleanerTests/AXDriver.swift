@@ -111,6 +111,62 @@ func findFieldsByPlaceholder(pid: pid_t, windowPrefix: String?, placeholder: Str
         }
 }
 
+func deepTreeProbe(pid: pid_t, windowPrefix: String?) -> String {
+    let app = AXUIElementCreateApplication(pid)
+    let targets = windows(ofApp: app).filter { window in
+        guard let windowPrefix else { return true }
+        return label(window).hasPrefix(windowPrefix)
+    }
+    var visited = 0
+    var maxDepth = 0
+    var truncated = false
+    var candidates: [String] = []
+
+    func walk(_ element: AXUIElement, depth: Int) {
+        guard visited < 1500 else {
+            truncated = true
+            return
+        }
+        visited += 1
+        maxDepth = max(maxDepth, depth)
+        let role = roleOf(element)
+        let title = attrString(kAXTitleAttribute as String, of: element) ?? ""
+        let description = attrString(kAXDescriptionAttribute as String, of: element) ?? ""
+        let placeholder = attrString(kAXPlaceholderValueAttribute as String, of: element) ?? ""
+        if role.localizedCaseInsensitiveContains("text")
+            || role.localizedCaseInsensitiveContains("search")
+            || role.localizedCaseInsensitiveContains("field")
+            || !placeholder.isEmpty
+            || title.localizedCaseInsensitiveContains("search")
+            || description.localizedCaseInsensitiveContains("search") {
+            if candidates.count < 40 {
+                let details = [title, description, placeholder]
+                    .filter { !$0.isEmpty }
+                    .map { String($0.prefix(60)) }
+                    .joined(separator: "/")
+                candidates.append("d\(depth):\(role):\(details)")
+            }
+        }
+        let descendants = children(element)
+        if depth >= 64 {
+            truncated = truncated || !descendants.isEmpty
+            return
+        }
+        for child in descendants {
+            guard visited < 1500 else {
+                truncated = true
+                break
+            }
+            walk(child, depth: depth + 1)
+        }
+    }
+
+    for window in targets {
+        walk(window, depth: 0)
+    }
+    return "nodes=\(visited) maxDepth=\(maxDepth) truncated=\(truncated) targets=\(targets.count) candidates=[\(candidates.joined(separator: " | "))]"
+}
+
 /// Menu items live in an ephemeral AXMenu that publishes as its own window
 /// (not under the harness window), so the pick searches the whole app.
 func findMenuItem(pid: pid_t, title: String) -> AXUIElement? {
@@ -162,7 +218,7 @@ let rest = Array(args.dropFirst(4))
 
 func perform(_ el: AXUIElement) -> Never {
     let r = AXUIElementPerformAction(el, kAXPressAction as CFString)
-    print(r == .success ? "OK" : "FAIL")
+    print(r == .success ? "OK" : "FAIL \(r)")
     exit(r == .success ? 0 : 1)
 }
 
@@ -172,14 +228,17 @@ func missing() -> Never {
 }
 
 func typeInto(_ field: AXUIElement, _ text: String) -> Never {
-    // Bare AXValue writes store but never fire the SwiftUI binding; the
-    // AXFocused handshake first is what makes the binding observe the
-    // set (probed; works offscreen and non-key).
-    _ = AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    // AXFocused must be set first for SwiftUI to observe the AXValue change.
+    let focusResult = AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     usleep(200_000)
-    let r = AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, text as CFString)
-    print(r == .success ? "OK" : "FAIL")
-    exit(r == .success ? 0 : 1)
+    let valueResult = AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, text as CFString)
+    var rawValue: CFTypeRef?
+    let readResult = AXUIElementCopyAttributeValue(field, kAXValueAttribute as CFString, &rawValue)
+    let readback = readResult == .success ? (rawValue as? String ?? String(describing: rawValue)) : "error \(readResult)"
+    print(valueResult == .success
+        ? "OK value=\(readback)"
+        : "FAIL focus=\(focusResult) value=\(valueResult) readback=\(readback)")
+    exit(valueResult == .success ? 0 : 1)
 }
 
 switch route {
@@ -190,7 +249,14 @@ case "press":
 
 case "press-role":
     guard rest.count >= 2 else { exit(64) }
-    guard let el = findRoleElements(pid: pid, windowPrefix: winPrefix, role: rest[0], exactLabel: rest[1]).first else { missing() }
+    let candidates = findElements(pid: pid, windowPrefix: winPrefix, labelNeedle: rest[1])
+    guard let el = candidates.first(where: { roleOf($0) == rest[0] && label($0) == rest[1] }) else {
+        let app = AXUIElementCreateApplication(pid)
+        let windowLabels = windows(ofApp: app).map { label($0) }.joined(separator: " | ")
+        let candidateLabels = candidates.map { "\(roleOf($0)):\(label($0))" }.joined(separator: " | ")
+        print("MISSING exact-role=\(rest[0]) label=\(rest[1]) windows=[\(windowLabels)] candidates=[\(candidateLabels)]")
+        exit(2)
+    }
     perform(el)
 
 case "frame":
@@ -208,6 +274,11 @@ case "type-placeholder":
     guard rest.count >= 2 else { exit(64) }
     guard let field = findFieldsByPlaceholder(pid: pid, windowPrefix: winPrefix, placeholder: rest[0]).first else { missing() }
     typeInto(field, rest[1])
+
+case "tree":
+    let app = AXUIElementCreateApplication(pid)
+    let windowLabels = windows(ofApp: app).map { label($0) }.joined(separator: " | ")
+    print("TREE windows=[\(windowLabels)] \(deepTreeProbe(pid: pid, windowPrefix: winPrefix))")
 
 case "exists":
     guard rest.count >= 1 else { exit(64) }
