@@ -126,10 +126,13 @@ struct DependencyGraphSection: View {
             }
         }
         .task {
-            // Load graph on first visit; leaves list handles its own data
-            // Skip under XCTest: loadDependencyGraph shells out to brew and the
-            // test host has no real Homebrew workflow to serve it.
-            guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+            // Load graph on first visit; leaves list handles its own data.
+            // Skip under XCTest: loadDependencyGraph shells out to brew and
+            // test hosts have no real Homebrew workflow to serve it, except
+            // when the graph-task test opts in with the fake controller
+            // (PEARCLEANER_TESTS_ALLOW_GRAPH_TASK=1), which never touches brew.
+            guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+                || ProcessInfo.processInfo.environment["PEARCLEANER_TESTS_ALLOW_GRAPH_TASK"] == "1" else { return }
             if !brewManager.hasLoadedGraph {
                 await brewManager.loadDependencyGraph()
             }

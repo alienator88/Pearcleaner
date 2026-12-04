@@ -44,8 +44,15 @@ jobs:
         # NULL csreq, auth_value=2. tccd re-reads the database after a
         # restart. If this ever stops working, CI can set
         # PEARCLEANER_TESTS_SKIP_AX=1 and the driver battery skips cleanly.
+        #
+        # TCC charges an AX call to the responsible process, not the
+        # calling binary: a driver spawned from bash inherits /bin/bash's
+        # image-seeded grant, but a driver spawned by the test host is
+        # charged to the host app, which has no grant of its own. So the
+        # grant must cover the rebuilt-per-run host binary path as well.
         run: |
           DRIVER="$HOME/Library/Caches/PearcleanerTests-axdriver/axdriver"
+          HOST="$RUNNER_TEMP/derived/Build/Products/Debug/Pearcleaner.app/Contents/MacOS/Pearcleaner"
           grant() {
             # Row shape copied from the image's configure-tccdb-macos.sh,
             # including boot_uuid='UNUSED' and the trailing last_reminded:
@@ -57,7 +64,7 @@ jobs:
               indirect_object_identifier, indirect_object_code_identity,
               flags, last_modified, pid, pid_version, boot_uuid, last_reminded
             ) VALUES (
-              'kTCCServiceAccessibility', '$DRIVER', 1, 2, 0, 1,
+              'kTCCServiceAccessibility', '$2', 1, 2, 0, 1,
               NULL, NULL, NULL, 'UNUSED', NULL,
               0, strftime('%s','now'), NULL, NULL, 'UNUSED', strftime('%s','now')
             );"
@@ -65,8 +72,13 @@ jobs:
           # The Accessibility service can consult either database depending
           # on image generation; the runner image seeds /bin/bash in both, so
           # grant in both rather than guessing.
-          grant "/Library/Application Support/com.apple.TCC/TCC.db"
-          grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+          grant "/Library/Application Support/com.apple.TCC/TCC.db" "$DRIVER"
+          grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "$DRIVER"
+          # The host app does not exist yet at this point in the job; grant
+          # its fixed path now, the binary that lands there later matches by
+          # path (NULL csreq), exactly how the image grants /bin/bash.
+          grant "/Library/Application Support/com.apple.TCC/TCC.db" "$HOST"
+          grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "$HOST"
           sudo killall tccd || true
           "$DRIVER" && exit 64 || test $? -eq 64
 

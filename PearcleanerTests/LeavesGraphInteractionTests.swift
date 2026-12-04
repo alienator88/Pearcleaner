@@ -326,6 +326,10 @@ final class LeavesGraphInteractionTests: XCTestCase {
 
         // The .task body must call loadDependencyGraph because the flag is
         // unset; the fake controller returns the graph without touching disk.
+        // The view skips .task work under XCTest unless this opt-in is set,
+        // because every other test render must stay silent.
+        setenv("PEARCLEANER_TESTS_ALLOW_GRAPH_TASK", "1", 1)
+        defer { unsetenv("PEARCLEANER_TESTS_ALLOW_GRAPH_TASK") }
         harness.host(DependencyGraphSection(onPackageSelected: noopSelection), manager: manager)
         harness.spinLoop(1.2)
         XCTAssertEqual(manager.dependencyGraph?.packages.count, 3)
