@@ -109,6 +109,10 @@ jobs:
           codesign -v "$DRIVER" 2>&1
           echo "--- fail-fast trust probe (UNTRUSTED = grant did not take) ---"
           "$DRIVER" press $$ - -; echo "probe rc=$?"
+          echo "--- host binary on disk + seeded? (responsible-process grant) ---"
+          ls -l "$RUNNER_TEMP/derived/Build/Products/Debug/Pearcleaner.app/Contents/MacOS/Pearcleaner" 2>&1 | head -2
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
+            "SELECT client, auth_value FROM access WHERE service='kTCCServiceAccessibility' AND client LIKE '%Pearcleaner.app%';"
           set -e
 
       - name: Run tests
