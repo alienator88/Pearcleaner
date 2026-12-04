@@ -47,6 +47,10 @@ jobs:
         run: |
           DRIVER="$HOME/Library/Caches/PearcleanerTests-axdriver/axdriver"
           grant() {
+            # Row shape copied from the image's configure-tccdb-macos.sh,
+            # including boot_uuid='UNUSED' and the trailing last_reminded:
+            # tccd accepts the image's rows, so any deviation from that
+            # shape is a suspect when grants do not take.
             sudo sqlite3 "$1" "INSERT OR REPLACE INTO access (
               service, client, client_type, auth_value, auth_reason, auth_version,
               csreq, policy_id, indirect_object_identifier_type,
@@ -55,7 +59,7 @@ jobs:
             ) VALUES (
               'kTCCServiceAccessibility', '$DRIVER', 1, 2, 0, 1,
               NULL, NULL, NULL, 'UNUSED', NULL,
-              0, strftime('%s','now'), NULL, NULL, NULL, NULL
+              0, strftime('%s','now'), NULL, NULL, 'UNUSED', strftime('%s','now')
             );"
           }
           # The Accessibility service can consult either database depending
@@ -65,6 +69,35 @@ jobs:
           grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db"
           sudo killall tccd || true
           "$DRIVER" && exit 64 || test $? -eq 64
+
+      - name: Record TCC grant state
+        # Trust seeding has silently not taken effect on the runner, so
+        # dump the evidence the next iteration needs: what OS this is,
+        # which TCC.db files tccd actually holds open (macOS 27 moves the
+        # user db under ProtectedSystem), the seeded rows themselves, the
+        # driver's code signature, and a fail-fast trust probe via the
+        # press route (prints UNTRUSTED instead of waiting out a prompt).
+        # Pure diagnostics: never fails the job.
+        run: |
+          set +e
+          sw_vers
+          echo "--- tccd open TCC.db files ---"
+          sudo lsof -c tccd -Fn 2>/dev/null | sed -n 's/^n//p' | grep 'com.apple.TCC/TCC.db$' | sort -u
+          echo "--- ProtectedSystem layout probe ---"
+          sudo find /private/var/containers/Data/ProtectedSystem -maxdepth 8 -name TCC.db -print 2>/dev/null | head -5
+          DRIVER="$HOME/Library/Caches/PearcleanerTests-axdriver/axdriver"
+          echo "--- system db rows ---"
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
+            "SELECT client, client_type, auth_value, csreq IS NULL, boot_uuid FROM access WHERE service='kTCCServiceAccessibility';"
+          echo "--- user db rows ---"
+          sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" \
+            "SELECT client, client_type, auth_value, csreq IS NULL, boot_uuid FROM access WHERE service='kTCCServiceAccessibility';"
+          echo "--- driver signature ---"
+          codesign -dv "$DRIVER" 2>&1 | head -6
+          codesign -v "$DRIVER" 2>&1
+          echo "--- fail-fast trust probe (UNTRUSTED = grant did not take) ---"
+          "$DRIVER" press $$ - -; echo "probe rc=$?"
+          set -e
 
       - name: Run tests
         run: |
