@@ -46,17 +46,23 @@ jobs:
         # PEARCLEANER_TESTS_SKIP_AX=1 and the driver battery skips cleanly.
         run: |
           DRIVER="$HOME/Library/Caches/PearcleanerTests-axdriver/axdriver"
-          TCCDB="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
-          sudo sqlite3 "$TCCDB" "INSERT OR REPLACE INTO access (
-            service, client, client_type, auth_value, auth_reason, auth_version,
-            csreq, policy_id, indirect_object_identifier_type,
-            indirect_object_identifier, indirect_object_code_identity,
-            flags, last_modified, pid, pid_version, boot_uuid, last_reminded
-          ) VALUES (
-            'kTCCServiceAccessibility', '$DRIVER', 1, 2, 0, 1,
-            NULL, NULL, NULL, 'UNUSED', NULL,
-            0, strftime('%s','now'), NULL, NULL, NULL, NULL
-          );"
+          grant() {
+            sudo sqlite3 "$1" "INSERT OR REPLACE INTO access (
+              service, client, client_type, auth_value, auth_reason, auth_version,
+              csreq, policy_id, indirect_object_identifier_type,
+              indirect_object_identifier, indirect_object_code_identity,
+              flags, last_modified, pid, pid_version, boot_uuid, last_reminded
+            ) VALUES (
+              'kTCCServiceAccessibility', '$DRIVER', 1, 2, 0, 1,
+              NULL, NULL, NULL, 'UNUSED', NULL,
+              0, strftime('%s','now'), NULL, NULL, NULL, NULL
+            );"
+          }
+          # The Accessibility service can consult either database depending
+          # on image generation; the runner image seeds /bin/bash in both, so
+          # grant in both rather than guessing.
+          grant "/Library/Application Support/com.apple.TCC/TCC.db"
+          grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db"
           sudo killall tccd || true
           "$DRIVER" && exit 64 || test $? -eq 64
 
