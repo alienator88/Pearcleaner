@@ -2,6 +2,12 @@ name: Test bundle
 
 on:
   workflow_dispatch:
+    inputs:
+      only_testing:
+        description: Optional xcodebuild selector, for example PearcleanerTests/LeavesGraphInteractionTests/testGraphClearSearchButton
+        required: false
+        type: string
+        default: ""
   pull_request:
     branches: [main]
 
@@ -113,12 +119,15 @@ jobs:
           set -e
 
       - name: Run tests
+        env:
+          ONLY_TESTING: ${{ inputs.only_testing }}
         run: |
+          TEST_SELECTOR="${ONLY_TESTING:-PearcleanerTests}"
           xcodebuild test \
             -project Pearcleaner.xcodeproj \
             -scheme "Pearcleaner Debug" \
             -destination "platform=macOS" \
-            -only-testing:PearcleanerTests \
+            "-only-testing:$TEST_SELECTOR" \
             -derivedDataPath "$RUNNER_TEMP/derived" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_IDENTITY=- CODE_SIGNING_REQUIRED=NO
 
