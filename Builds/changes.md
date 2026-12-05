@@ -1,5 +1,6 @@
 ### What's New
 
+- [x] Interaction tests no longer fight the user for focus: views host in offscreen windows, and a tiny cross-process AX driver (compiled once on first run) does the pressing and typing, so the battery runs fully in the background; only the sort-menu test still needs frontmost and is skipped unless PEARCLEANER_TESTS_ALLOW_FRONTMOST=1. CI now compiles and runs the PearcleanerTests bundle on every PR.
 - [x] Docker and VM runtimes are now first-class development tools: their entities (images, containers, volumes, networks, build cache, VMs) merge into the same environments list as every other tool, share one sort and the search bar, and appear in the environment menu; zero-size items like docker networks list too
 - [x] Docker networks listed with their driver, and only user-defined networks offer removal (bridge/host/none are builtin and never removable)
 - [x] Development catalog extended with Ansible, Bun, Colima (own environment, no longer under Docker), GitHub CLI, Jadx, LLVM, Neovim, PowerShell, Terragrunt, Tree-sitter, TypeScript, yt-dlp, plus pip/pipx cache paths

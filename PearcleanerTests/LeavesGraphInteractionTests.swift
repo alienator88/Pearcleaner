@@ -4,13 +4,18 @@
 //
 //  Interaction coverage for the Leaves tab and dependency Graph tab:
 //  clear-search buttons, sort menu, details/uninstall buttons, confirm
-//  alert flow, node taps, graph recursion, and retry. All homebrew work
+//  alert flow, node presses, graph recursion, and retry. All homebrew work
 //  goes through InteractionController; nothing touches the real Cellar.
+//
+//  Focus-free: every interaction routes through the cross-process
+//  axdriver subprocess, which works while the test host stays background.
+//  The one exception is the sort menu: AXShowMenu no-ops while background
+//  (probed, no workaround), so that test activates the app and is skipped
+//  unless PEARCLEANER_TESTS_ALLOW_FRONTMOST=1 is set.
 //
 
 import XCTest
 import SwiftUI
-import AppKit
 @testable import Pearcleaner
 
 @MainActor
@@ -28,91 +33,50 @@ final class LeavesGraphInteractionTests: XCTestCase {
     // MARK: - LeavesSection
 
     func testLeavesClearSearchButton() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.installedFormulae = [harness.makeInstalledPackage("wget", isCask: false)]
 
         harness.host(LeavesSection(onPackageSelected: noopSelection), manager: manager)
-        _ = harness.prime()
 
-        // Focus the search field and type a query so the clear button
-        // materializes, then press it. The typed text must land in the
-        // field (AXValue) before the clear button exists.
-        let fields = harness.findCA { self.harness.attrString(kAXRoleAttribute as String, of: $0) == "AXTextField" }
-        guard let field = fields.first else {
-            throw XCTSkip("search field not found in AX tree")
-        }
-        let focused = harness.focusCA(field)
-        harness.typeIntoField(field, "wget")
-        _ = focused
-
-        let clear = harness.findCA { self.harness.label($0) == "Clear search" }.first
-        guard let clear else {
+        // Type a query so the clear button materializes (the driver's
+        // AXFocused handshake fires the binding even offscreen), then
+        // press it.
+        let typed = try harness.typeIntoSearchField(placeholder: "Search...", text: "wget")
+        XCTAssertTrue(typed)
+        guard try harness.waitForElement(containing: "Clear search", timeout: 3.0) else {
             throw XCTSkip("clear search button not materialized")
         }
-        XCTAssertTrue(harness.pressCA(clear))
+        let pressed = try harness.pressExactRole("AXButton", label: "Clear search")
+        XCTAssertTrue(pressed)
         harness.spinLoop(0.5)
     }
 
     func testLeavesSortMenuPicksEachOption() throws {
+        // Menu tracking (AXShowMenu) silently no-ops while the app is
+        // background on macOS 26 (probed; no workaround exists), so this
+        // test needs the app frontmost. Default battery runs must never
+        // steal focus: skip unless explicitly opted in.
+        guard harness.frontmostMenuTestAllowed() else {
+            throw XCTSkip("set PEARCLEANER_TESTS_ALLOW_FRONTMOST=1 to run the sort-menu test")
+        }
         let manager = harness.makeManager()
         manager.installedFormulae = [harness.makeInstalledPackage("wget", isCask: false)]
-        // Panel at normal level: the panel reaches the user's active Space
-        // (orderFrontRegardless + canJoinAllSpaces), which is what makes
-        // app activation legal while a fullscreen app owns the Space;
-        // openMenuAndPick's ensureActive then brings the app frontmost for
-        // menu tracking. Menus from floating windows dismiss instantly, so
-        // the level stays .normal.
-        harness.host(LeavesSection(onPackageSelected: noopSelection), manager: manager, windowLevel: .normal)
-        _ = harness.prime()
 
-        // Sort menu: AXMenuButton labeled by its description (Name/
-        // Install Date/Size). Re-find it after each pick because SwiftUI
-        // re-renders the label.
-        func menuWithLabel() -> AXUIElement? {
-            harness.findCA {
-                self.harness.attrString(kAXRoleAttribute as String, of: $0) == "AXMenuButton"
-                    && ["Name", "Install Date", "Size"].contains(self.harness.label($0))
-            }.first
-        }
-        guard let menu = menuWithLabel() else {
+        harness.host(LeavesSection(onPackageSelected: noopSelection), manager: manager)
+
+        // Frontmost is required only for the menu-open moment; the
+        // harness activates, runs the pick, and the test battery never
+        // restores frontmost state programmatically (the user's previous
+        // app stays one cmd-tab away).
+        guard try harness.waitForElement(containing: "Name", timeout: 3.0) else {
             throw XCTSkip("sort menu button not found")
         }
-        XCTAssertEqual(harness.label(menu), "Name")
-
-        func pick(_ option: String) throws {
-            // Menu tracking can silently drop an open under suite load, so
-            // retry the pick until the label actually flips.
-            var attempts = 0
-            while true {
-                guard let m = menuWithLabel() else {
-                    throw XCTSkip("sort menu vanished")
-                }
-                let before = harness.label(m)
-                harness.openMenuAndPick(m, itemLabel: option)
-                let deadline = Date().addingTimeInterval(4.0)
-                var now = before
-                while Date() < deadline {
-                    harness.spinLoop(0.2)
-                    if let m2 = menuWithLabel() {
-                        now = harness.label(m2)
-                        if now != before { break }
-                    }
-                }
-                if now == option { return }
-                attempts += 1
-                if attempts >= 3 {
-                    XCTAssertEqual(now, option)
-                    return
-                }
-            }
-        }
-
-        // One pick is enough: rendering the Menu already executes the
-        // ForEach/Button/Label lines, and picking executes sortOption = option.
-        try pick("Install Date")
+        try harness.runFrontmostMenuPick(menuLabel: "Name", itemLabel: "Install Date")
     }
 
     func testLeavesDetailsButtonSelectsPackage() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.installedFormulae = [harness.makeInstalledPackage("wget", isCask: false)]
         var selectedName = ""
@@ -125,101 +89,92 @@ final class LeavesGraphInteractionTests: XCTestCase {
             }),
             manager: manager
         )
-        _ = harness.prime()
 
-        guard let details = harness.button("Details for wget") else {
-            throw XCTSkip("Details button not found")
-        }
-        XCTAssertTrue(harness.pressCA(details))
+        let pressed = try harness.press(containing: "Details for wget")
+        XCTAssertTrue(pressed)
         harness.spinLoop(0.5)
         XCTAssertEqual(selectedName, "wget")
         XCTAssertEqual(selectedIsCask, false)
     }
 
     func testLeavesUninstallDirectNoConfirm() throws {
+        try throwIfDriverUnavailable()
         harness.setConfirmAlert(false)
         let manager = harness.makeManager()
         manager.installedFormulae = [harness.makeInstalledPackage("wget", isCask: false)]
 
         harness.host(LeavesSection(onPackageSelected: noopSelection), manager: manager)
-        _ = harness.prime()
 
-        guard let uninstall = harness.button("Uninstall wget") else {
-            throw XCTSkip("Uninstall button not found")
-        }
-        XCTAssertTrue(harness.pressCA(uninstall))
+        let pressed = try harness.press(containing: "Uninstall wget")
+        XCTAssertTrue(pressed)
         harness.spinLoop(1.0)
         XCTAssertEqual(harness.controller.uninstallCalls, ["wget"])
     }
 
     func testLeavesUninstallConfirmAlertFlow() throws {
+        try throwIfDriverUnavailable()
         harness.setConfirmAlert(true)
         let manager = harness.makeManager()
         manager.installedFormulae = [harness.makeInstalledPackage("wget", isCask: false)]
 
         harness.host(LeavesSection(onPackageSelected: noopSelection), manager: manager)
-        _ = harness.prime()
 
-        guard let uninstall = harness.button("Uninstall wget") else {
-            throw XCTSkip("Uninstall button not found")
-        }
-        XCTAssertTrue(harness.pressCA(uninstall))
+        let rowPressed = try harness.press(containing: "Uninstall wget")
+        XCTAssertTrue(rowPressed)
 
-        // The confirm sheet holds a destructive "Uninstall" button.
-        guard let confirm = harness.waitForElement(containing: "Cancel", timeout: 3.0)
-            .flatMap({ _ in harness.findCA { self.harness.attrString(kAXRoleAttribute as String, of: $0) == "AXButton" && self.harness.label($0) == "Uninstall" }.first }) else {
-            throw XCTSkip("confirm Uninstall button not found")
+        // The confirm sheet holds a destructive "Uninstall" button; the
+        // row button carries accessibilityLabel "Uninstall wget" while the
+        // sheet button is plain "Uninstall", so the exact-role press lands
+        // on the sheet's.
+        guard try harness.waitForElement(containing: "Cancel", timeout: 3.0) else {
+            throw XCTSkip("confirm sheet did not appear")
         }
-        XCTAssertTrue(harness.pressCA(confirm))
+        let confirmed = try harness.pressExactRole("AXButton", label: "Uninstall")
+        XCTAssertTrue(confirmed)
         harness.spinLoop(1.0)
         XCTAssertEqual(harness.controller.uninstallCalls, ["wget"])
     }
 
     func testLeavesUninstallErrorAlertFlow() throws {
+        try throwIfDriverUnavailable()
         harness.setConfirmAlert(true)
         harness.controller.uninstallError = HomebrewError.commandFailed("boom")
         let manager = harness.makeManager()
         manager.installedFormulae = [harness.makeInstalledPackage("wget", isCask: false)]
 
         harness.host(LeavesSection(onPackageSelected: noopSelection), manager: manager)
-        _ = harness.prime()
 
-        guard let uninstall = harness.button("Uninstall wget") else {
-            throw XCTSkip("Uninstall button not found")
-        }
-        XCTAssertTrue(harness.pressCA(uninstall))
+        let rowPressed = try harness.press(containing: "Uninstall wget")
+        XCTAssertTrue(rowPressed)
 
-        guard let confirm = harness.waitForElement(containing: "Cancel", timeout: 3.0)
-            .flatMap({ _ in harness.findCA { self.harness.attrString(kAXRoleAttribute as String, of: $0) == "AXButton" && self.harness.label($0) == "Uninstall" }.first }) else {
-            throw XCTSkip("confirm Uninstall button not found")
+        guard try harness.waitForElement(containing: "Cancel", timeout: 3.0) else {
+            throw XCTSkip("confirm sheet did not appear")
         }
-        XCTAssertTrue(harness.pressCA(confirm))
+        let confirmed = try harness.pressExactRole("AXButton", label: "Uninstall")
+        XCTAssertTrue(confirmed)
         harness.spinLoop(1.0)
         XCTAssertEqual(harness.controller.uninstallCalls, ["wget"])
 
         // Error alert shows; dismiss with OK.
-        guard let ok = harness.waitForElement(containing: "Couldn't uninstall", timeout: 3.0)
-            .flatMap({ _ in harness.button("OK") }) else {
-            throw XCTSkip("error alert OK button not found")
+        guard try harness.waitForElement(containing: "Couldn't uninstall", timeout: 3.0) else {
+            throw XCTSkip("error alert did not appear")
         }
-        XCTAssertTrue(harness.pressCA(ok))
+        let dismissed = try harness.press(containing: "OK")
+        XCTAssertTrue(dismissed)
         harness.spinLoop(0.5)
     }
 
     func testLeavesRowHover() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.installedFormulae = [harness.makeInstalledPackage("wget", isCask: false)]
 
         harness.host(LeavesSection(onPackageSelected: noopSelection), manager: manager)
-        _ = harness.prime()
 
         // Hover the row through the real tracking-area route: enter then
         // leave, exercising both branches of the .onHover closure.
-        guard let row = harness.element(containing: "Uninstall wget") else {
-            throw XCTSkip("row not found")
-        }
-        harness.hoverElement(row, entering: true)
-        harness.hoverElement(row, entering: false)
+        try harness.hoverRow(containing: "Uninstall wget", entering: true)
+        try harness.hoverRow(containing: "Uninstall wget", entering: false)
     }
 
     func testLeavesTaskLoadsWhenBrowseNeverRan() throws {
@@ -234,13 +189,14 @@ final class LeavesGraphInteractionTests: XCTestCase {
         harness.host(LeavesSection(onPackageSelected: noopSelection), manager: manager)
 
         // The .task fallback populates the list without any manual load.
-        guard harness.waitForElement(containing: "Uninstall wget", timeout: 5.0) != nil else {
+        guard try harness.waitForElement(containing: "Uninstall wget", timeout: 5.0) else {
             throw XCTSkip("fallback load did not surface the row")
         }
         XCTAssertTrue(manager.hasLoadedInstalledPackages)
     }
 
     func testLeavesUninstallConfirmAlertListsDependents() throws {
+        try throwIfDriverUnavailable()
         harness.setConfirmAlert(true)
         let manager = harness.makeManager()
         // openssl@3 has wget depending on it in the fixture graph, so the
@@ -249,22 +205,16 @@ final class LeavesGraphInteractionTests: XCTestCase {
         manager.dependencyGraph = makeGraph()
 
         harness.host(LeavesSection(onPackageSelected: noopSelection), manager: manager)
-        _ = harness.prime()
 
-        guard let uninstall = harness.button("Uninstall openssl@3") else {
-            throw XCTSkip("Uninstall button not found")
-        }
-        XCTAssertTrue(harness.pressCA(uninstall))
+        let rowPressed = try harness.press(containing: "Uninstall openssl@3")
+        XCTAssertTrue(rowPressed)
 
         // The confirm alert names the packages that depend on openssl@3.
-        guard let alert = harness.waitForElement(containing: "1 installed package depends on it", timeout: 3.0) else {
+        guard try harness.waitForElement(containing: "1 installed package depends on it", timeout: 3.0) else {
             throw XCTSkip("dependents message not found")
         }
-        _ = alert
-        guard let cancel = harness.button("Cancel") else {
-            throw XCTSkip("Cancel button not found")
-        }
-        XCTAssertTrue(harness.pressCA(cancel))
+        let cancelled = try harness.pressExactRole("AXButton", label: "Cancel")
+        XCTAssertTrue(cancelled)
         harness.spinLoop(0.5)
         XCTAssertEqual(harness.controller.uninstallCalls, [])
     }
@@ -295,6 +245,7 @@ final class LeavesGraphInteractionTests: XCTestCase {
     }
 
     func testGraphNodeTapSelectsPackage() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.dependencyGraph = makeGraph()
         var selectedName = ""
@@ -303,45 +254,40 @@ final class LeavesGraphInteractionTests: XCTestCase {
             DependencyGraphSection(onPackageSelected: { package, _ in selectedName = package.name }),
             manager: manager
         )
-        _ = harness.prime()
 
-        // Node gestures are driven by synthetic mouse events; the tap point
-        // comes from the C-API AX frame (proven route; the in-process
-        // NSAccessibility walk exposes nothing on macOS 26). Lazy rows can
-        // take a moment to surface in the AX tree, so retry the lookup.
-        guard let node = harness.waitForElement(containing: "wget, 1.0", timeout: 3.0) else {
+        // Flattened AXUnknown nodes: the driver's cross-process AXPress
+        // fires the onTapGesture (probed; the in-process NSAccessibility
+        // walk exposes nothing on macOS 26 and synthetic clicks need a
+        // focus-stealing onscreen window).
+        guard try harness.waitForElement(containing: "wget, 1.0", timeout: 3.0) else {
             throw XCTSkip("graph node not found")
         }
-        // Synthetic clicks are dropped without Accessibility trust (see
-        // HarnessTrust); prompt once, then tap.
-        _ = HarnessTrust.ensureAccessibilityTrust()
-        harness.tapElement(node)
+        let pressed = try harness.press(containing: "wget, 1.0")
+        XCTAssertTrue(pressed)
         harness.spinLoop(0.5)
-        // Flattened AX nodes (.accessibilityElement(children: .ignore)) may
-        // expose the tap gesture as the default AX action; use it when the
-        // synthetic mouse events do not reach the gesture.
-        if selectedName.isEmpty {
-            harness.pressCA(node)
-            harness.spinLoop(0.5)
-        }
         XCTAssertEqual(selectedName, "wget")
     }
 
     func testGraphThreeLevelRecursionAndMissingDep() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.dependencyGraph = makeGraph()
 
         harness.host(DependencyGraphSection(onPackageSelected: noopSelection), manager: manager)
-        _ = harness.prime()
 
         // Depth 3 plus the missing-dependency node render.
-        XCTAssertNotNil(harness.element(containing: "wget, 1.0"))
-        XCTAssertNotNil(harness.element(containing: "openssl@3"))
-        XCTAssertNotNil(harness.element(containing: "ca-certificates"))
-        XCTAssertNotNil(harness.element(containing: "nonexistent-dep"))
+        let rootShown = try harness.waitForElement(containing: "wget, 1.0", timeout: 3.0)
+        XCTAssertTrue(rootShown)
+        let level1 = try harness.elementExists(containing: "openssl@3", timeout: 1.0)
+        XCTAssertTrue(level1)
+        let level2 = try harness.elementExists(containing: "ca-certificates", timeout: 1.0)
+        XCTAssertTrue(level2)
+        let missing = try harness.elementExists(containing: "nonexistent-dep", timeout: 1.0)
+        XCTAssertTrue(missing)
     }
 
     func testGraphTryAgainReloads() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.hasLoadedGraph = false
         manager.graphLoadFailed = true
@@ -352,21 +298,22 @@ final class LeavesGraphInteractionTests: XCTestCase {
 
         harness.host(DependencyGraphSection(onPackageSelected: noopSelection), manager: manager)
 
-        guard let tryAgain = harness.waitForElement(containing: "Try Again", timeout: 3.0) else {
+        guard try harness.waitForElement(containing: "Try Again", timeout: 3.0) else {
             throw XCTSkip("Try Again button not found")
         }
-        XCTAssertTrue(harness.pressCA(tryAgain))
+        let firstPress = try harness.press(containing: "Try Again")
+        XCTAssertTrue(firstPress)
         harness.spinLoop(1.0)
         // Still failing: reload with a nil graph keeps the error view.
         XCTAssertNil(manager.dependencyGraph)
 
         // Now make the reload succeed and try again.
         harness.controller.graph = makeGraph()
-        let tryAgain2 = harness.waitForElement(containing: "Try Again", timeout: 2.0)
-        guard let tryAgain2 else {
+        guard try harness.waitForElement(containing: "Try Again", timeout: 2.0) else {
             throw XCTSkip("Try Again button gone after failed reload")
         }
-        XCTAssertTrue(harness.pressCA(tryAgain2))
+        let secondPress = try harness.press(containing: "Try Again")
+        XCTAssertTrue(secondPress)
         harness.spinLoop(1.0)
         XCTAssertEqual(manager.dependencyGraph?.packages.count, 3)
     }
@@ -379,45 +326,43 @@ final class LeavesGraphInteractionTests: XCTestCase {
 
         // The .task body must call loadDependencyGraph because the flag is
         // unset; the fake controller returns the graph without touching disk.
+        // The view skips .task work under XCTest unless this opt-in is set,
+        // because every other test render must stay silent.
+        setenv("PEARCLEANER_TESTS_ALLOW_GRAPH_TASK", "1", 1)
+        defer { unsetenv("PEARCLEANER_TESTS_ALLOW_GRAPH_TASK") }
         harness.host(DependencyGraphSection(onPackageSelected: noopSelection), manager: manager)
         harness.spinLoop(1.2)
         XCTAssertEqual(manager.dependencyGraph?.packages.count, 3)
     }
 
     func testGraphClearSearchButton() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.dependencyGraph = makeGraph()
 
         harness.host(DependencyGraphSection(onPackageSelected: noopSelection), manager: manager)
-        _ = harness.prime()
 
-        let fields = harness.findCA { self.harness.attrString(kAXRoleAttribute as String, of: $0) == "AXTextField" }
-        guard let field = fields.first else {
-            throw XCTSkip("search field not found")
-        }
-        let focused = harness.focusCA(field)
-        harness.typeIntoField(field, "wget")
-        _ = focused
-
-        let clear = harness.findCA { self.harness.label($0) == "Clear search" }.first
-        guard let clear else {
+        let typed = try harness.typeIntoSearchField(placeholder: "Search packages or dependencies...", text: "wget")
+        XCTAssertTrue(typed)
+        guard try harness.waitForElement(containing: "Clear search", timeout: 3.0) else {
             throw XCTSkip("clear search button not materialized")
         }
-        XCTAssertTrue(harness.pressCA(clear))
+        let pressed = try harness.pressExactRole("AXButton", label: "Clear search")
+        XCTAssertTrue(pressed)
         harness.spinLoop(0.5)
     }
 
     func testGraphNodeHover() throws {
+        try throwIfDriverUnavailable()
         let manager = harness.makeManager()
         manager.dependencyGraph = makeGraph()
 
         harness.host(DependencyGraphSection(onPackageSelected: noopSelection), manager: manager)
-        _ = harness.prime()
 
-        guard let node = harness.element(containing: "wget, 1.0") else {
+        guard try harness.waitForElement(containing: "wget, 1.0", timeout: 3.0) else {
             throw XCTSkip("graph node not found")
         }
-        harness.hoverElement(node, entering: true)
-        harness.hoverElement(node, entering: false)
+        try harness.hoverRow(containing: "wget, 1.0", entering: true)
+        try harness.hoverRow(containing: "wget, 1.0", entering: false)
     }
 }
