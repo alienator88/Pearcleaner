@@ -253,15 +253,30 @@ func ancestorSummary(_ element: AXUIElement) -> String {
     return summaries.joined(separator: " | ")
 }
 
+func targetIsPresent(role: String, exactLabel: String) -> Bool {
+    elements(pid: pid, windowPrefix: winPrefix)
+        .contains { roleOf($0) == role && label($0) == exactLabel }
+}
+
 func perform(_ el: AXUIElement) -> Never {
     let role = roleOf(el)
     let title = attrString(kAXTitleAttribute as String, of: el) ?? ""
     let description = attrString(kAXDescriptionAttribute as String, of: el) ?? ""
+    let targetLabel = label(el)
     let actions = actionSummary(el)
     let r = AXUIElementPerformAction(el, kAXPressAction as CFString)
     if r == .success {
         print("OK")
     } else {
+        // SwiftUI alert buttons can disappear even when AXPress returns an error.
+        let deadline = Date().addingTimeInterval(0.4)
+        while Date() < deadline {
+            if !targetIsPresent(role: role, exactLabel: targetLabel) {
+                print("OK")
+                exit(0)
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
         let ancestors = ancestorSummary(el)
         print("FAIL \(r) role=\(role) title=\(title) description=\(description) actions=\(actions) ancestors=[\(ancestors)]")
         print("AXTREE \(deepTreeProbe(pid: pid, windowPrefix: winPrefix))")
