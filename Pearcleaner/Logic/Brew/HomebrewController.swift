@@ -240,9 +240,11 @@ class HomebrewController: ObservableObject {
     // Console enabled flag (keep for backward compatibility)
     @MainActor @Published var consoleEnabled: Bool = false
 
-    private init() {
-        // Determine paths based on architecture
-        if isOSArm() {
+    init(brewPrefix: String? = nil) {
+        if let brewPrefix = brewPrefix {
+            self.brewPath = "\(brewPrefix)/bin/brew"
+            self.brewPrefix = brewPrefix
+        } else if isOSArm() {
             self.brewPath = "/opt/homebrew/bin/brew"
             self.brewPrefix = "/opt/homebrew"
         } else {
@@ -393,10 +395,10 @@ class HomebrewController: ObservableObject {
     // MARK: - Package Loading
 
     /// Stream installed packages by scanning Cellar/Caskroom directories
-    /// Returns minimal info: name + displayName + description + version + isPinned + tap + tapRbPath
+    /// Returns minimal info: name + displayName + description + version + isPinned + tap + tapRbPath + installedOn + installedOnRequest
     func streamInstalledPackages(
         cask: Bool,
-        onPackageFound: @escaping (String, String?, String, String, Bool, String?, String?, Bool) -> Void  // (name, displayName, description, version, isPinned, tap, tapRbPath, installedOnRequest)
+        onPackageFound: @escaping (String, String?, String, String, Bool, String?, String?, Date?, Bool) -> Void  // (name, displayName, description, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest)
     ) async throws {
         let baseDir = cask ? "\(brewPrefix)/Caskroom" : "\(brewPrefix)/Cellar"
 
@@ -416,14 +418,14 @@ class HomebrewController: ObservableObject {
 
         // Process concurrently, stream results as they complete
         var loadedCount = 0
-        await withTaskGroup(of: (String, String?, String, String, Bool, String?, String?, Bool)?.self) { group in
+        await withTaskGroup(of: (String, String?, String, String, Bool, String?, String?, Date?, Bool)?.self) { group in
             // Add all tasks
             for packageName in packageDirs where !packageName.hasPrefix(".") {
                 group.addTask {
                     if cask {
                         // Casks are always considered installed on request
                         if let result = await self.getCaskNameDescVersionPin(name: packageName) {
-                            return (result.0, result.1, result.2, result.3, result.4, result.5, result.6, true)
+                            return (result.0, result.1, result.2, result.3, result.4, result.5, result.6, result.7, true)
                         }
                         return nil
                     } else {
@@ -434,8 +436,8 @@ class HomebrewController: ObservableObject {
 
             // Collect results as they complete
             for await result in group {
-                if let (name, displayName, desc, version, isPinned, tap, tapRbPath, installedOnRequest) = result {
-                    onPackageFound(name, displayName, desc, version, isPinned, tap, tapRbPath, installedOnRequest)
+                if let (name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest) = result {
+                    onPackageFound(name, displayName, desc, version, isPinned, tap, tapRbPath, installedOn, installedOnRequest)
                     loadedCount += 1
                 }
             }
@@ -455,27 +457,7 @@ class HomebrewController: ObservableObject {
             GlobalConsoleManager.shared.appendOutput("Loading available \(cask ? "casks" : "formulae") metadata...\n", source: CurrentPage.homebrew.title)
         }
 
-        let fileName = cask ? "cask.jws.json" : "formula.jws.json"
-        let apiCachePath = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Caches/Homebrew/api")
-        let jwsFilePath = apiCachePath.appendingPathComponent(fileName).path
-
-        guard FileManager.default.fileExists(atPath: jwsFilePath) else {
-            throw HomebrewError.commandFailed("JWS file not found: \(fileName). Run 'brew update' first.")
-        }
-
-        // Read JWS file
-        let jwsContent = try String(contentsOfFile: jwsFilePath, encoding: .utf8)
-
-        // Parse JWS structure: {"payload": "json-string-array", "signatures": [...]}
-        // Note: payload is NOT base64-encoded, it's a plain JSON string
-        guard let jwsData = jwsContent.data(using: .utf8),
-              let jwsJson = try JSONSerialization.jsonObject(with: jwsData) as? [String: Any],
-              let payloadString = jwsJson["payload"] as? String,
-              let payloadData = payloadString.data(using: .utf8),
-              let payloadArray = try JSONSerialization.jsonObject(with: payloadData) as? [[String: Any]] else {
-            throw HomebrewError.jsonParseError
-        }
+        let payloadArray = try loadPackagePayloadArray(cask: cask)
 
         var results: [(name: String, displayName: String?, description: String?, version: String?, bundleVersion: String?)] = []
 
@@ -532,6 +514,76 @@ class HomebrewController: ObservableObject {
         return results
     }
 
+    /// Resolve the package metadata payload as a flat array of dicts.
+    private func loadPackagePayloadArray(cask: Bool) throws -> [[String: Any]] {
+        let apiCachePath = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Caches/Homebrew/api")
+
+        // Legacy per-kind files (Homebrew <= 5)
+        let legacyFileName = cask ? "cask.jws.json" : "formula.jws.json"
+        let legacyPath = apiCachePath.appendingPathComponent(legacyFileName).path
+        if FileManager.default.fileExists(atPath: legacyPath) {
+            let jwsContent = try String(contentsOfFile: legacyPath, encoding: .utf8)
+            guard let jwsData = jwsContent.data(using: .utf8),
+                  let jwsJson = try JSONSerialization.jsonObject(with: jwsData) as? [String: Any],
+                  let payloadString = jwsJson["payload"] as? String,
+                  let payloadData = payloadString.data(using: .utf8),
+                  let payloadArray = try JSONSerialization.jsonObject(with: payloadData) as? [[String: Any]] else {
+                throw HomebrewError.jsonParseError
+            }
+            return payloadArray
+        }
+
+        // Homebrew >= 6: single package archive under api/internal/.
+        guard let archive = try findPackageArchive(in: apiCachePath),
+              let jwsJson = try JSONSerialization.jsonObject(with: Data(contentsOf: archive)) as? [String: Any],
+              let payloadString = jwsJson["payload"] as? String,
+              let payloadData = payloadString.data(using: .utf8),
+              let payloadObject = try JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else {
+            throw HomebrewError.commandFailed("Package metadata not found in Homebrew cache. Run 'brew update' first.")
+        }
+
+        let kind = cask ? "casks" : "formulae"
+        guard let packages = payloadObject[kind] as? [String: [String: Any]] else {
+            throw HomebrewError.jsonParseError
+        }
+
+        return packages.map { token, dict in
+            var normalized: [String: Any] = dict
+            if cask {
+                normalized["token"] = token
+                if let names = dict["names"] as? [String] {
+                    normalized["name"] = names
+                }
+            } else {
+                normalized["name"] = token
+                if let stable = dict["stable_version"] as? String {
+                    normalized["versions"] = ["stable": stable]
+                }
+            }
+            return normalized
+        }
+    }
+
+    /// Locate the newest `internal/packages.<bottle>.jws.json` archive.
+    private func findPackageArchive(in apiCachePath: URL) throws -> URL? {
+        let internalDir = apiCachePath.appendingPathComponent("internal", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: internalDir.path) else { return nil }
+        let contents = try FileManager.default.contentsOfDirectory(
+            at: internalDir,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        )
+        return contents
+            .filter { $0.lastPathComponent.hasPrefix("packages.") && $0.lastPathComponent.hasSuffix(".jws.json") }
+            .sorted { lhs, rhs in
+                let lhsDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let rhsDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return lhsDate > rhsDate
+            }
+            .first
+    }
+
     /// Load package names from text files (formula_names.txt or cask_names.txt)
     /// Returns array of package names only - no descriptions or other metadata
     /// Falls back to .before.txt files if current files don't exist (e.g., after brew update)
@@ -571,7 +623,7 @@ class HomebrewController: ObservableObject {
     }
 
     /// Extract name, displayName, description, version, and pin status from formula
-    func getFormulaNameDescVersionPin(name: String) async -> (String, String?, String, String, Bool, String?, String?, Bool)? {
+    func getFormulaNameDescVersionPin(name: String) async -> (String, String?, String, String, Bool, String?, String?, Date?, Bool)? {
         let cellarPath = "\(brewPrefix)/Cellar/\(name)"
 
         // Find latest version directory
@@ -590,10 +642,14 @@ class HomebrewController: ObservableObject {
         // INSTALL_RECEIPT stores base version without revision, so it's unreliable for revision tracking
         let receiptPath = "\(cellarPath)/\(latestVersion)/INSTALL_RECEIPT.json"
         var installedOnRequest = false  // Default to false if field missing
+        var installedOn: Date? = nil
 
         if let receiptData = try? Data(contentsOf: URL(fileURLWithPath: receiptPath)),
            let receipt = try? JSONSerialization.jsonObject(with: receiptData) as? [String: Any] {
             installedOnRequest = receipt["installed_on_request"] as? Bool ?? false
+            if let pouredTime = receipt["time"] as? Double {
+                installedOn = Date(timeIntervalSince1970: pouredTime)
+            }
         }
 
         // Use directory name as version (already includes revision if present)
@@ -617,7 +673,7 @@ class HomebrewController: ObservableObject {
         // Formulae don't have separate display names
         let displayName: String? = nil
 
-        return (name, displayName, desc, cleanedVersion, isPinned, tap, tapRbPath, installedOnRequest)
+        return (name, displayName, desc, cleanedVersion, isPinned, tap, tapRbPath, installedOn, installedOnRequest)
     }
 
     /// Get runtime dependencies for a formula from INSTALL_RECEIPT.json
@@ -646,8 +702,62 @@ class HomebrewController: ObservableObject {
         return deps
     }
 
+    /// Build the installed-formulae dependency graph from INSTALL_RECEIPT.json files.
+    /// Edges point from each formula to its runtime dependencies, so a leaf formula
+    /// (installed by hand) sits at the top and its dependency tree hangs below it.
+    func loadDependencyGraph() async -> BrewDependencyGraph? {
+        let cellarPath = "\(brewPrefix)/Cellar"
+        guard let packageNames = try? FileManager.default.contentsOfDirectory(atPath: cellarPath)
+            .filter({ !$0.hasPrefix(".") }) else {
+            // Cellar unreadable: treat as load failure so the UI can offer a retry
+            return nil
+        }
+
+        var packages: [String: BrewGraphPackage] = [:]
+        for name in packageNames {
+            guard let entry = await getFormulaNameDescVersionPin(name: name) else { continue }
+            let (pkgName, displayName, desc, version, isPinned, _, _, installedOn, installedOnRequest) = entry
+            packages[name] = BrewGraphPackage(
+                name: pkgName,
+                displayName: displayName,
+                description: desc,
+                version: version,
+                isPinned: isPinned,
+                isCask: false,
+                installedOn: installedOn,
+                installedOnRequest: installedOnRequest,
+                dependencies: getRuntimeDependencies(formulaName: name).map { $0.components(separatedBy: "/").last ?? $0 }
+            )
+        }
+
+        // Casks never depend on formulae, treat them all as roots
+        var roots = packageNames
+            .filter { packages[$0]?.installedOnRequest == true }
+            .sorted { $0.sortKey < $1.sortKey }
+
+        // streamInstalledPackages logs its own failures and never throws here;
+        // try? just satisfies the throwing signature
+        try? await streamInstalledPackages(cask: true) { name, displayName, _, version, _, _, _, installedOn, _ in
+            guard let version = version.isEmpty ? nil : version else { return }
+            packages[name] = BrewGraphPackage(
+                name: name,
+                displayName: displayName,
+                description: nil,
+                version: version,
+                isPinned: false,
+                isCask: true,
+                installedOn: installedOn,
+                installedOnRequest: true,
+                dependencies: []
+            )
+            roots.append(name)
+        }
+
+        return BrewDependencyGraph(packages: Array(packages.values), roots: roots)
+    }
+
     /// Extract name, displayName, description, version, and pin status from cask
-    private func getCaskNameDescVersionPin(name: String) async -> (String, String?, String, String, Bool, String?, String?)? {
+    private func getCaskNameDescVersionPin(name: String) async -> (String, String?, String, String, Bool, String?, String?, Date?)? {
         let caskroomPath = "\(brewPrefix)/Caskroom/\(name)"
 
         // Skip symlinks (like xcodes -> xcodes-app)
@@ -710,6 +820,7 @@ class HomebrewController: ObservableObject {
         let receiptPath = "\(caskroomPath)/.metadata/INSTALL_RECEIPT.json"
         var tap: String? = nil
         var tapRbPath: String? = nil
+        var installedOn: Date? = nil
 
         if let receiptData = try? Data(contentsOf: URL(fileURLWithPath: receiptPath)),
            let receipt = try? JSONSerialization.jsonObject(with: receiptData) as? [String: Any] {
@@ -723,9 +834,13 @@ class HomebrewController: ObservableObject {
             else if let topLevelTap = receipt["tap"] as? String {
                 tap = topLevelTap
             }
+
+            if let pouredTime = receipt["time"] as? Double {
+                installedOn = Date(timeIntervalSince1970: pouredTime)
+            }
         }
 
-        return (name, displayName, desc, cleanedVersion, isPinned, tap, tapRbPath)
+        return (name, displayName, desc, cleanedVersion, isPinned, tap, tapRbPath, installedOn)
     }
 
     // MARK: - Search
@@ -988,16 +1103,19 @@ class HomebrewController: ObservableObject {
 
         let data: Data
 
-        // Check local cache first (Homebrew's cache)
-        if FileManager.default.fileExists(atPath: cacheFile.path) {
-            data = try Data(contentsOf: cacheFile)
-        } else {
-            // Fetch from API (Homebrew will cache it automatically)
+        // Prefer official API for up-to-date analytics; fall back to cache only if needed.
+        do {
             let url = cask ?
                 URL(string: "https://formulae.brew.sh/api/cask/\(name).json")! :
                 URL(string: "https://formulae.brew.sh/api/formula/\(name).json")!
 
             (data, _) = try await URLSession.shared.data(from: url)
+        } catch {
+            if FileManager.default.fileExists(atPath: cacheFile.path) {
+                data = try Data(contentsOf: cacheFile)
+            } else {
+                throw error
+            }
         }
 
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1008,9 +1126,9 @@ class HomebrewController: ObservableObject {
         if cask {
             // Cask: simpler structure {"install": {"30d": {"name": 123}}}
             let install = analytics["install"] as? [String: Any]
-            let install30d = (install?["30d"] as? [String: Int])?.values.first
-            let install90d = (install?["90d"] as? [String: Int])?.values.first
-            let install365d = (install?["365d"] as? [String: Int])?.values.first
+            let install30d = (install?["30d"] as? [String: Int])?[name] ?? (install?["30d"] as? [String: Int])?.values.first
+            let install90d = (install?["90d"] as? [String: Int])?[name] ?? (install?["90d"] as? [String: Int])?.values.first
+            let install365d = (install?["365d"] as? [String: Int])?[name] ?? (install?["365d"] as? [String: Int])?.values.first
 
             return HomebrewAnalytics(
                 install30d: install30d,
@@ -1020,9 +1138,9 @@ class HomebrewController: ObservableObject {
         } else {
             // Formula: only fetch install counts (not install_on_request or build_error)
             let install = analytics["install"] as? [String: Any]
-            let install30d = (install?["30d"] as? [String: Int])?.values.reduce(0, +)
-            let install90d = (install?["90d"] as? [String: Int])?.values.reduce(0, +)
-            let install365d = (install?["365d"] as? [String: Int])?.values.reduce(0, +)
+            let install30d = (install?["30d"] as? [String: Int])?[name] ?? (install?["30d"] as? [String: Int])?.values.reduce(0, +)
+            let install90d = (install?["90d"] as? [String: Int])?[name] ?? (install?["90d"] as? [String: Int])?.values.reduce(0, +)
+            let install365d = (install?["365d"] as? [String: Int])?[name] ?? (install?["365d"] as? [String: Int])?.values.reduce(0, +)
 
             return HomebrewAnalytics(
                 install30d: install30d,
@@ -1040,7 +1158,7 @@ class HomebrewController: ObservableObject {
         var arguments = ["install"]
         if cask {
             arguments.append("--cask")
-            arguments.append("--no-quarantine")
+            arguments.append(contentsOf: await caskQuarantineArguments())
             if force {
                 arguments.append("--force")
             }
@@ -1082,7 +1200,9 @@ class HomebrewController: ObservableObject {
     func adoptCask(token: String) async throws {
         logger.log(.homebrew, "🔄 Adopting cask: \(token)")
 
-        let arguments = ["install", "--cask", "--adopt", "--no-quarantine", token]
+        var arguments = ["install", "--cask", "--adopt"]
+        arguments.append(contentsOf: await caskQuarantineArguments())
+        arguments.append(token)
 
         do {
             let result = try await runBrewCommand(arguments)
@@ -1623,6 +1743,47 @@ class HomebrewController: ObservableObject {
     }
 
     // MARK: - Maintenance
+
+    // Cached parsed Homebrew version components to avoid repeated process spawns
+    private var cachedBrewVersionComponents: [Int]?
+
+    /// Returns the quarantine-related arguments appropriate for the installed Homebrew version.
+    ///
+    /// Homebrew 4.7.0 deprecated/removed the `--no-quarantine` cask flag (Homebrew/brew#20973);
+    /// passing it on newer versions causes the command to fail with an "invalid option" error.
+    /// We therefore only include the flag on Homebrew versions older than 4.7.0. On 4.7.0+ casks
+    /// are quarantined per Homebrew's default behavior.
+    func caskQuarantineArguments() async -> [String] {
+        let components = await brewVersionComponents()
+        if isVersion(components, lessThan: [4, 7, 0]) {
+            return ["--no-quarantine"]
+        }
+        return []
+    }
+
+    /// Parses and caches the installed Homebrew version as integer components (e.g. [4, 6, 19]).
+    private func brewVersionComponents() async -> [Int] {
+        if let cached = cachedBrewVersionComponents { return cached }
+        let versionString = (try? await getBrewVersion()) ?? ""
+        let components = versionString.split(separator: ".").compactMap { Int($0) }
+        if !components.isEmpty {
+            cachedBrewVersionComponents = components
+        }
+        return components
+    }
+
+    /// Compares two version component arrays. Returns true if `lhs` < `rhs`.
+    /// If the version is unknown (empty), assumes a modern Homebrew and returns false.
+    private func isVersion(_ lhs: [Int], lessThan rhs: [Int]) -> Bool {
+        guard !lhs.isEmpty else { return false }
+        let count = max(lhs.count, rhs.count)
+        for i in 0..<count {
+            let l = i < lhs.count ? lhs[i] : 0
+            let r = i < rhs.count ? rhs[i] : 0
+            if l != r { return l < r }
+        }
+        return false
+    }
 
     func getBrewVersion() async throws -> String {
         await MainActor.run {

@@ -210,6 +210,75 @@ struct OutdatedVersionInfo: Equatable, Hashable {
     let available: String
 }
 
+/// Formula dependency graph: nodes are installed packages, edges point from a
+/// formula to each runtime dependency it was installed with.
+struct BrewGraphPackage: Identifiable, Equatable, Hashable {
+    let id: UUID
+    let name: String
+    let displayName: String?
+    let description: String?
+    let version: String?
+    let isPinned: Bool
+    let isCask: Bool
+    let installedOn: Date?
+    let installedOnRequest: Bool
+    let dependencies: [String]
+
+    init(
+        name: String,
+        displayName: String?,
+        description: String?,
+        version: String?,
+        isPinned: Bool,
+        isCask: Bool,
+        installedOn: Date?,
+        installedOnRequest: Bool,
+        dependencies: [String]
+    ) {
+        self.id = UUID()
+        self.name = name
+        self.displayName = displayName
+        self.description = description
+        self.version = version
+        self.isPinned = isPinned
+        self.isCask = isCask
+        self.installedOn = installedOn
+        self.installedOnRequest = installedOnRequest
+        self.dependencies = dependencies
+    }
+
+    var label: String { displayName ?? name }
+
+    static func == (lhs: BrewGraphPackage, rhs: BrewGraphPackage) -> Bool {
+        lhs.name == rhs.name
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(name)
+    }
+
+    var formattedInstalledDate: String? {
+        guard let date = installedOn else { return nil }
+        return Self.dateFormatter.string(from: date)
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "d MMM y"
+        return formatter
+    }()
+}
+
+struct BrewDependencyGraph: Equatable {
+    let packages: [BrewGraphPackage]
+    /// Names of leaves (formulae installed on request) plus casks, sorted alphabetically
+    let roots: [String]
+
+    var packageByName: [String: BrewGraphPackage] {
+        Dictionary(packages.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+}
+
 struct InstalledPackage: Identifiable, Equatable, Hashable {
     let id = UUID()
     let name: String
@@ -221,8 +290,20 @@ struct InstalledPackage: Identifiable, Equatable, Hashable {
     let tap: String?        // e.g., "homebrew/core", "mhaeuser/mhaeuser"
     let tapRbPath: String?  // Cached path to tap's .rb file for version checking
     let installedOnRequest: Bool  // True if user explicitly installed (not as dependency) - formulae only, always true for casks
+    let installedOn: Date?  // Poured date from INSTALL_RECEIPT.json "time" field
     var size: String?       // Human-readable size (e.g., "15 MB") - calculated lazily
     var sizeBytes: Int64?   // Size in bytes for sorting - calculated lazily
+
+    var formattedInstalledDate: String? {
+        guard let date = installedOn else { return nil }
+        return Self.dateFormatter.string(from: date)
+    }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "d MMM y"
+        return formatter
+    }()
 
     static func == (lhs: InstalledPackage, rhs: InstalledPackage) -> Bool {
         return lhs.name == rhs.name && lhs.isCask == rhs.isCask
