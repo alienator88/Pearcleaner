@@ -542,6 +542,18 @@ struct WorktreeRow: View {
             if let date = entry.lastCommitDate {
                 Text(String(localized: "Last commit: \(String(date.formatted()))")).font(.callout)
             }
+            if let committer = entry.lastCommitCommitter {
+                Text(String(localized: "Committer: \(String(committer))")).font(.callout)
+            }
+            if let email = entry.lastCommitEmail {
+                Text(String(localized: "Committer email: \(String(email))")).font(.callout)
+            }
+            if entry.commitCount > 0 {
+                Text(String(localized: "Commits: \(String(entry.commitCount))")).font(.callout)
+            }
+            if let created = entry.createdAt {
+                Text(String(localized: "Created: \(String(created.formatted()))")).font(.callout)
+            }
             if entry.isStale {
                 Text(String(localized: "Stale entry: the folder no longer exists. Use Prune to clear it.")).font(.callout)
             }
@@ -631,6 +643,18 @@ struct BranchRow: View {
             }
             if let date = entry.lastCommitDate {
                 Text(String(localized: "Last commit: \(String(date.formatted()))")).font(.callout)
+            }
+            if let committer = entry.committer {
+                Text(String(localized: "Committer: \(String(committer))")).font(.callout)
+            }
+            if let email = entry.committerEmail {
+                Text(String(localized: "Committer email: \(String(email))")).font(.callout)
+            }
+            if entry.commitCount > 0 {
+                Text(String(localized: "Commits: \(String(entry.commitCount))")).font(.callout)
+            }
+            if let created = entry.creationDate {
+                Text(String(localized: "Created: \(String(created.formatted()))")).font(.callout)
             }
             if !entry.isDefault {
                 Text(String(localized: "Ahead \(String(entry.aheadOfDefault)) / behind \(String(entry.behindDefault)) relative to the default branch.")).font(.callout)

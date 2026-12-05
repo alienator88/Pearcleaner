@@ -275,6 +275,32 @@ final class GitCleanupServiceTests {
         cleanup()
     }
 
+    // MARK: - stats
+
+    @Test func statsParseCommitterAndCreationDates() async throws {
+        let repo = try makeFixtureRepo(name: "repo-stats")
+        try runGit(["config", "user.name", "Fixture Author"], cwd: repo)
+        try runGit(["config", "user.email", "fixture@test.test"], cwd: repo)
+        try repo.appendingPathComponent("extra.txt").writeToURLHelper("extra\n")
+        try runGit(["add", "."], cwd: repo)
+        try runGit(["commit", "-m", "extra commit"], cwd: repo)
+
+        let info = repoInfo(repo)
+        let worktrees = try await service.loadWorktrees(repo: info)
+        let main = worktrees.first { $0.isMainWorktree }!
+        #expect(main.lastCommitCommitter != nil)
+        #expect(main.lastCommitEmail?.contains("@") == true)
+        #expect(main.commitCount >= 1)
+        #expect(main.createdAt != nil)
+
+        let branches = try await service.loadBranches(repo: info)
+        let mainBranch = branches.first { $0.name == "main" }!
+        #expect(mainBranch.creationDate != nil)
+        #expect(mainBranch.committer != nil)
+        #expect(mainBranch.committerEmail?.contains("@") == true)
+        #expect(mainBranch.commitCount >= 1)
+    }
+
     private func cleanup() {
         try? FileManager.default.removeItem(at: tempDir)
     }

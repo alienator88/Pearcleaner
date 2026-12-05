@@ -26,6 +26,10 @@ struct WorktreeEntry: Identifiable, Hashable {
     let lastCommitDate: Date?
     let lastCommitAuthor: String?
     let lastCommitSubject: String?
+    let lastCommitCommitter: String?
+    let lastCommitEmail: String?
+    let commitCount: Int
+    let createdAt: Date?
     var isRemovable: Bool { !isMainWorktree && !isStale }
 }
 
@@ -41,5 +45,9 @@ struct BranchEntry: Identifiable, Hashable {
     let lastCommitDate: Date?
     let lastCommitAuthor: String?
     let lastCommitSubject: String?
+    let creationDate: Date?
+    let committer: String?
+    let committerEmail: String?
+    let commitCount: Int
     var isDeletable: Bool { !isDefault && !checkedOutInWorktree && isMergedIntoDefault }
 }

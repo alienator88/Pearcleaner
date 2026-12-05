@@ -240,7 +240,21 @@ final class GitCleanupService: GitCleanupServicing {
             let stale = !FileManager.default.fileExists(atPath: wtPath)
             let size = stale || bare ? 0 : directorySize(URL(fileURLWithPath: wtPath))
             let dirty = stale || bare ? 0 : dirtyFileCount(URL(fileURLWithPath: wtPath))
-            let (date, author, subject) = await lastCommit(cwd: URL(fileURLWithPath: wtPath), sha: head)
+            let (date, author, subject, committer, email) = await lastCommit(cwd: URL(fileURLWithPath: wtPath), sha: head)
+            var commitCount = 0
+            if !stale && !bare {
+                if let out = try? await runGit(["rev-list", "--count", "HEAD"], cwd: URL(fileURLWithPath: wtPath)) {
+                    commitCount = Int(out.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+                }
+            }
+            var createdAt: Date? = nil
+            if !stale {
+                let gitPath = URL(fileURLWithPath: wtPath).appendingPathComponent(".git")
+                if let attrs = try? FileManager.default.attributesOfItem(atPath: gitPath.path),
+                   let mtime = attrs[.modificationDate] as? Date {
+                    createdAt = mtime
+                }
+            }
             let shortSHA: String? = detached ? head.map { String($0.prefix(7)) } : nil
             entries.append(WorktreeEntry(
                 id: wtPath,
@@ -254,7 +268,11 @@ final class GitCleanupService: GitCleanupServicing {
                 sizeBytes: size,
                 lastCommitDate: date,
                 lastCommitAuthor: author,
-                lastCommitSubject: subject
+                lastCommitSubject: subject,
+                lastCommitCommitter: committer,
+                lastCommitEmail: email,
+                commitCount: commitCount,
+                createdAt: createdAt
             ))
         }
         return entries
@@ -279,28 +297,28 @@ final class GitCleanupService: GitCleanupServicing {
         return out.split(separator: "\n").filter { !$0.isEmpty }.count
     }
 
-    private func lastCommit(cwd: URL, sha: String?) async -> (Date?, String?, String?) {
+    private func lastCommit(cwd: URL, sha: String?) async -> (Date?, String?, String?, String?, String?) {
         // %x09 is a tab, used as a parse-safe separator
-        guard let sha else { return (nil, nil, nil) }
-        guard let out = try? await runGit(["show", "-s", "--format=%cI%x09%an%x09%s", sha], cwd: cwd) else {
-            return (nil, nil, nil)
+        guard let sha else { return (nil, nil, nil, nil, nil) }
+        guard let out = try? await runGit(["show", "-s", "--format=%cI%x09%an%x09%s%x09%cn%x09%ce", sha], cwd: cwd) else {
+            return (nil, nil, nil, nil, nil)
         }
-        let parts = out.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t", maxSplits: 2).map(String.init)
-        guard parts.count == 3 else { return (nil, nil, nil) }
+        let parts = out.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t", maxSplits: 4).map(String.init)
+        guard parts.count == 5 else { return (nil, nil, nil, nil, nil) }
         let date = ISO8601DateFormatter().date(from: parts[0])
-        return (date, parts[1], parts[2])
+        return (date, parts[1], parts[2], parts[3], parts[4])
     }
 
     // MARK: - Branches
 
     func loadBranches(repo: GitRepoInfo) async throws -> [BranchEntry] {
         guard let defaultBranch = repo.defaultBranch else { return [] }
-        let out = try await runGit(["for-each-ref", "--format=%(refname:short)%09%(objectname)%09%(committerdate:iso-strict)%09%(authorname)%09%(contents:subject)", "refs/heads/"], cwd: URL(fileURLWithPath: repo.path))
+        let out = try await runGit(["for-each-ref", "--format=%(refname:short)%09%(objectname)%09%(committerdate:iso-strict)%09%(authorname)%09%(contents:subject)%09%(committername)%09%(committeremail)", "refs/heads/"], cwd: URL(fileURLWithPath: repo.path))
         let checkoutMap = try await branchCheckoutMap(repo: repo)
         var entries: [BranchEntry] = []
         for line in out.split(separator: "\n").map(String.init) {
-            let parts = line.split(separator: "\t", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
-            guard parts.count == 5 else { continue }
+            let parts = line.split(separator: "\t", maxSplits: 6, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 7 else { continue }
             let name = parts[0]
             let isDefault = name == defaultBranch
             let checkedOut = checkoutMap[name] != nil
@@ -320,6 +338,16 @@ final class GitCleanupService: GitCleanupServicing {
                 }
             }
             let date = ISO8601DateFormatter().date(from: parts[2])
+            var commitCount = 0
+            if let cntOut = try? await runGit(["rev-list", "--count", name], cwd: URL(fileURLWithPath: repo.path)) {
+                commitCount = Int(cntOut.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+            }
+            var creationDate: Date? = nil
+            if let reflogOut = try? await runGit(["reflog", "show", "--format=%cd", "--date=iso-strict", name], cwd: URL(fileURLWithPath: repo.path)) {
+                if let lastLine = reflogOut.split(separator: "\n").map(String.init).filter({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }).last {
+                    creationDate = ISO8601DateFormatter().date(from: lastLine.trimmingCharacters(in: .whitespaces))
+                }
+            }
             entries.append(BranchEntry(
                 id: repo.id + "/" + name,
                 repoID: repo.id,
@@ -331,7 +359,12 @@ final class GitCleanupService: GitCleanupServicing {
                 checkedOutInWorktree: checkedOut,
                 lastCommitDate: date,
                 lastCommitAuthor: parts[3],
-                lastCommitSubject: parts[4]
+                lastCommitSubject: parts[4],
+                creationDate: creationDate,
+                committer: parts[5],
+                // for-each-ref wraps emails in angle brackets, %ce does not
+                committerEmail: parts[6].trimmingCharacters(in: CharacterSet(charactersIn: "<>")),
+                commitCount: commitCount
             ))
         }
         return entries.sorted { $0.name < $1.name }
