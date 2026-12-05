@@ -471,6 +471,9 @@ struct WorktreeRow: View {
                 .onTapGesture { onToggle() }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                        .font(.caption)
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
                     Text(entry.path)
                         .font(.callout)
                         .lineLimit(1)
