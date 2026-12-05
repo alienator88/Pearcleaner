@@ -50,6 +50,11 @@ struct GitCleanupView: View {
                 engine.clearError()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("GitCleanupViewShouldRefresh"))) { _ in
+            if !lastFolder.isEmpty {
+                Task { await engine.scan(folder: URL(fileURLWithPath: lastFolder), depth: depth) }
+            }
+        }
     }
 
     // MARK: - Header

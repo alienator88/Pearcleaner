@@ -265,6 +265,8 @@ struct AppCommands: Commands {
                         }
                     case .development:
                         NotificationCenter.default.post(name: NSNotification.Name("DevelopmentViewShouldRefresh"), object: nil)
+                    case .gitCleanup:
+                        NotificationCenter.default.post(name: NSNotification.Name("GitCleanupViewShouldRefresh"), object: nil)
                     case .fileSearch:
                         NotificationCenter.default.post(name: NSNotification.Name("FileSearchViewShouldRefresh"), object: nil)
                     case .homebrew:
