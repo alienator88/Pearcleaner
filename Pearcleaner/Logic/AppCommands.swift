@@ -232,6 +232,14 @@ struct AppCommands: Commands {
                     Text("Space Lens")
                 }
 
+                Button
+                {
+                    appState.currentPage = .gitCleanup
+
+                } label: {
+                    Text("Git Cleanup")
+                }
+
             } label: {
                 Label("Navigate To", systemImage: "location.north.fill")
             }

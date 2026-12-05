@@ -138,12 +138,20 @@ final class GitCleanupService: GitCleanupServicing {
                 var gitIsDir = false
                 if let val = try? gitPath.resourceValues(forKeys: [.isDirectoryKey]) { gitIsDir = val.isDirectory ?? false }
                 let gitIsFile = fm.fileExists(atPath: gitPath.path) && !gitIsDir
-                if gitIsDir || gitIsFile {
+                if gitIsDir {
                     if let repo = self.describeRepo(at: child), !seen.contains(repo.id) {
                         seen.insert(repo.id)
                         repos.append(repo)
                     }
-                    return
+                    // a repo directory never contains another repo at the top
+                    // level; keep scanning siblings, not the repo itself
+                    continue
+                }
+                if gitIsFile {
+                    // a .git file marks a linked worktree of some other repo;
+                    // the owning repo is discovered on its own and lists this
+                    // folder as a worktree row, so it must not become a group
+                    continue
                 }
                 walk(child, level: level + 1)
             }
@@ -287,7 +295,7 @@ final class GitCleanupService: GitCleanupServicing {
 
     func loadBranches(repo: GitRepoInfo) async throws -> [BranchEntry] {
         guard let defaultBranch = repo.defaultBranch else { return [] }
-        let out = try await runGit(["for-each-ref", "--format=%(refname:short)%09%(objectname)%09%(committerdate:iso8601)%09%(authorname)%09%(contents:subject)", "refs/heads/"], cwd: URL(fileURLWithPath: repo.path))
+        let out = try await runGit(["for-each-ref", "--format=%(refname:short)%09%(objectname)%09%(committerdate:iso-strict)%09%(authorname)%09%(contents:subject)", "refs/heads/"], cwd: URL(fileURLWithPath: repo.path))
         let checkoutMap = try await branchCheckoutMap(repo: repo)
         var entries: [BranchEntry] = []
         for line in out.split(separator: "\n").map(String.init) {

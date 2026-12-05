@@ -97,6 +97,20 @@ final class GitCleanupServiceTests {
         #expect(!shallow.contains { $0.path == resolved(repo) })
     }
 
+    @Test func scanFindsSiblingReposAndSkipsLinkedWorktrees() async throws {
+        let first = try makeFixtureRepo(name: "repo-alpha")
+        let second = try makeFixtureRepo(name: "repo-beta")
+        let linked = try addWorktree(to: first, name: "wt-linked", branch: "feat/linked")
+
+        let repos = try await service.scanBaseFolder(tempDir, depth: 2)
+
+        #expect(repos.contains { $0.path == resolved(first) })
+        #expect(repos.contains { $0.path == resolved(second) })
+        // the linked worktree belongs to repo-alpha; it is a worktree row,
+        // never an independent repo group
+        #expect(!repos.contains { $0.path == resolved(linked) })
+    }
+
     // MARK: - loadWorktrees
 
     @Test func loadWorktreesMainDetachedAndStale() async throws {
