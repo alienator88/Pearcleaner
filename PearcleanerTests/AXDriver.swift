@@ -70,18 +70,19 @@ func windows(ofApp app: AXUIElement) -> [AXUIElement] {
     return wins
 }
 
-func findElements(pid: pid_t, windowPrefix: String?, labelNeedle: String) -> [AXUIElement] {
+func elements(pid: pid_t, windowPrefix: String?) -> [AXUIElement] {
     let app = AXUIElementCreateApplication(pid)
-    var hits: [AXUIElement] = []
+    var result: [AXUIElement] = []
     for win in windows(ofApp: app) {
         if let windowPrefix, !label(win).hasPrefix(windowPrefix) { continue }
-        var tree: [AXUIElement] = []
-        collect(win, depth: 0, into: &tree)
-        for el in tree where label(el).contains(labelNeedle) {
-            hits.append(el)
-        }
+        collect(win, depth: 0, into: &result)
     }
-    return hits
+    return result
+}
+
+func findElements(pid: pid_t, windowPrefix: String?, labelNeedle: String) -> [AXUIElement] {
+    elements(pid: pid, windowPrefix: windowPrefix)
+        .filter { label($0).contains(labelNeedle) }
 }
 
 /// Role-exact, label-exact (confirm-sheet buttons share labels with rows).
@@ -98,9 +99,7 @@ func findFieldsByLabel(pid: pid_t, windowPrefix: String?, labelNeedle: String) -
 
 /// SwiftUI may publish the prompt as title, description, or placeholder.
 func findFieldsByPlaceholder(pid: pid_t, windowPrefix: String?, placeholder: String) -> [AXUIElement] {
-    // Empty needle matches every label, so this collects the full tree
-    // and filters down to text fields with the wanted placeholder.
-    findElements(pid: pid, windowPrefix: windowPrefix, labelNeedle: "")
+    elements(pid: pid, windowPrefix: windowPrefix)
         .filter { el in
             guard roleOf(el) == "AXTextField" || roleOf(el) == "AXSearchField" else { return false }
             let candidates = [
@@ -131,25 +130,28 @@ func deepTreeProbe(pid: pid_t, windowPrefix: String?) -> String {
         visited += 1
         maxDepth = max(maxDepth, depth)
         let role = roleOf(element)
+        let subrole = attrString(kAXSubroleAttribute as String, of: element) ?? ""
         let title = attrString(kAXTitleAttribute as String, of: element) ?? ""
         let description = attrString(kAXDescriptionAttribute as String, of: element) ?? ""
         let placeholder = attrString(kAXPlaceholderValueAttribute as String, of: element) ?? ""
         if role.localizedCaseInsensitiveContains("text")
             || role.localizedCaseInsensitiveContains("search")
             || role.localizedCaseInsensitiveContains("field")
+            || role.localizedCaseInsensitiveContains("button")
+            || role == "AXDialog"
+            || role == "AXSheet"
+            || role == "AXWindow"
             || !placeholder.isEmpty
             || title.localizedCaseInsensitiveContains("search")
             || description.localizedCaseInsensitiveContains("search") {
             if candidates.count < 40 {
-                let details = [
-                    title.isEmpty ? nil : "title=\(title)",
-                    description.isEmpty ? nil : "description=\(description)",
-                    placeholder.isEmpty ? nil : "placeholder=\(placeholder)"
-                ]
-                    .compactMap { $0 }
-                    .map { String($0.prefix(90)) }
-                    .joined(separator: ",")
-                candidates.append("d\(depth):\(role):\(details)")
+                var details: [String] = []
+                if !title.isEmpty { details.append("title=\(title)") }
+                if !subrole.isEmpty { details.append("subrole=\(subrole)") }
+                if !description.isEmpty { details.append("description=\(description)") }
+                if !placeholder.isEmpty { details.append("placeholder=\(placeholder)") }
+                let rendered = String(details.joined(separator: ",").prefix(240))
+                candidates.append("d\(depth):\(role):\(rendered)")
             }
         }
         let descendants = children(element)
@@ -221,25 +223,48 @@ if route != "trust" && !AXIsProcessTrusted() {
 let winPrefix = args[3] == "-" ? nil : args[3]
 let rest = Array(args.dropFirst(4))
 
-func actionNames(_ e: AXUIElement) -> [String] {
+func actionSummary(_ e: AXUIElement) -> String {
     var names: CFArray?
-    guard AXUIElementCopyActionNames(e, &names) == .success else { return [] }
-    return names as? [String] ?? []
+    let result = AXUIElementCopyActionNames(e, &names)
+    let values = names as? [String] ?? []
+    return "\(result) [\(values.joined(separator: ","))]"
+}
+
+func ancestorSummary(_ element: AXUIElement) -> String {
+    var current = element
+    var summaries: [String] = []
+    for _ in 0..<4 {
+        var rawParent: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &rawParent) == .success,
+              let rawParent else { break }
+        let parent = unsafeBitCast(rawParent, to: AXUIElement.self)
+        let role = roleOf(parent)
+        let subrole = attrString(kAXSubroleAttribute as String, of: parent) ?? ""
+        let title = attrString(kAXTitleAttribute as String, of: parent) ?? ""
+        var details = ["role=\(role)"]
+        if !subrole.isEmpty { details.append("subrole=\(subrole)") }
+        if !title.isEmpty { details.append("title=\(title)") }
+        if role == "AXDialog" || role == "AXSheet" || (role == "AXWindow" && !subrole.isEmpty) {
+            details.append("actions=\(actionSummary(parent))")
+        }
+        summaries.append(details.joined(separator: ","))
+        current = parent
+    }
+    return summaries.joined(separator: " | ")
 }
 
 func perform(_ el: AXUIElement) -> Never {
+    let role = roleOf(el)
+    let title = attrString(kAXTitleAttribute as String, of: el) ?? ""
+    let description = attrString(kAXDescriptionAttribute as String, of: el) ?? ""
+    let actions = actionSummary(el)
     let r = AXUIElementPerformAction(el, kAXPressAction as CFString)
     if r == .success {
         print("OK")
     } else {
-        let title = attrString(kAXTitleAttribute as String, of: el) ?? ""
-        let description = attrString(kAXDescriptionAttribute as String, of: el) ?? ""
-        var enabledValue: CFTypeRef?
-        let enabledResult = AXUIElementCopyAttributeValue(el, kAXEnabledAttribute as CFString, &enabledValue)
-        let enabled = enabledResult == .success ? String(describing: enabledValue) : "unavailable"
-        let actions = actionNames(el).joined(separator: ",")
-        print("FAIL \(r) role=\(roleOf(el)) title=\(title) description=\(description) " +
-              "enabled=\(enabled) actions=[\(actions)]")
+        let ancestors = ancestorSummary(el)
+        print("FAIL \(r) role=\(role) title=\(title) description=\(description) actions=\(actions) ancestors=[\(ancestors)]")
+        print("AXTREE \(deepTreeProbe(pid: pid, windowPrefix: winPrefix))")
     }
     exit(r == .success ? 0 : 1)
 }
@@ -294,7 +319,18 @@ case "type":
 
 case "type-placeholder":
     guard rest.count >= 2 else { exit(64) }
-    guard let field = findFieldsByPlaceholder(pid: pid, windowPrefix: winPrefix, placeholder: rest[0]).first else { missing() }
+    let fields = findFieldsByPlaceholder(pid: pid, windowPrefix: winPrefix, placeholder: rest[0])
+    guard let field = fields.first else {
+        let details = elements(pid: pid, windowPrefix: winPrefix)
+            .filter { roleOf($0) == "AXTextField" || roleOf($0) == "AXSearchField" }
+            .map { el in
+                "role=\(roleOf(el)) title=\(attrString(kAXTitleAttribute as String, of: el) ?? "<nil>") " +
+                "description=\(attrString(kAXDescriptionAttribute as String, of: el) ?? "<nil>") " +
+                "placeholder=\(attrString(kAXPlaceholderValueAttribute as String, of: el) ?? "<nil>")"
+            }.joined(separator: " | ")
+        print("MISSING fields=[\(details)]")
+        exit(2)
+    }
     typeInto(field, rest[1])
 
 case "tree":
