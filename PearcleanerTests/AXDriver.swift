@@ -96,18 +96,19 @@ func findFieldsByLabel(pid: pid_t, windowPrefix: String?, labelNeedle: String) -
         .filter { roleOf($0) == "AXTextField" || roleOf($0) == "AXSearchField" }
 }
 
-/// Text fields by placeholder: SwiftUI search fields carry no title, so
-/// AXPlaceholderValue (falling back to AXDescription) is the only handle.
+/// SwiftUI may publish the prompt as title, description, or placeholder.
 func findFieldsByPlaceholder(pid: pid_t, windowPrefix: String?, placeholder: String) -> [AXUIElement] {
     // Empty needle matches every label, so this collects the full tree
     // and filters down to text fields with the wanted placeholder.
     findElements(pid: pid, windowPrefix: windowPrefix, labelNeedle: "")
         .filter { el in
             guard roleOf(el) == "AXTextField" || roleOf(el) == "AXSearchField" else { return false }
-            let ph = attrString(kAXPlaceholderValueAttribute as String, of: el)
-                ?? attrString(kAXDescriptionAttribute as String, of: el)
-                ?? ""
-            return ph.contains(placeholder)
+            let candidates = [
+                attrString(kAXPlaceholderValueAttribute as String, of: el),
+                attrString(kAXDescriptionAttribute as String, of: el),
+                attrString(kAXTitleAttribute as String, of: el)
+            ].compactMap { $0 }.filter { !$0.isEmpty }
+            return candidates.contains { $0.localizedCaseInsensitiveContains(placeholder) }
         }
 }
 
@@ -140,10 +141,14 @@ func deepTreeProbe(pid: pid_t, windowPrefix: String?) -> String {
             || title.localizedCaseInsensitiveContains("search")
             || description.localizedCaseInsensitiveContains("search") {
             if candidates.count < 40 {
-                let details = [title, description, placeholder]
-                    .filter { !$0.isEmpty }
-                    .map { String($0.prefix(60)) }
-                    .joined(separator: "/")
+                let details = [
+                    title.isEmpty ? nil : "title=\(title)",
+                    description.isEmpty ? nil : "description=\(description)",
+                    placeholder.isEmpty ? nil : "placeholder=\(placeholder)"
+                ]
+                    .compactMap { $0 }
+                    .map { String($0.prefix(90)) }
+                    .joined(separator: ",")
                 candidates.append("d\(depth):\(role):\(details)")
             }
         }
@@ -216,9 +221,26 @@ if route != "trust" && !AXIsProcessTrusted() {
 let winPrefix = args[3] == "-" ? nil : args[3]
 let rest = Array(args.dropFirst(4))
 
+func actionNames(_ e: AXUIElement) -> [String] {
+    var names: CFArray?
+    guard AXUIElementCopyActionNames(e, &names) == .success else { return [] }
+    return names as? [String] ?? []
+}
+
 func perform(_ el: AXUIElement) -> Never {
     let r = AXUIElementPerformAction(el, kAXPressAction as CFString)
-    print(r == .success ? "OK" : "FAIL \(r)")
+    if r == .success {
+        print("OK")
+    } else {
+        let title = attrString(kAXTitleAttribute as String, of: el) ?? ""
+        let description = attrString(kAXDescriptionAttribute as String, of: el) ?? ""
+        var enabledValue: CFTypeRef?
+        let enabledResult = AXUIElementCopyAttributeValue(el, kAXEnabledAttribute as CFString, &enabledValue)
+        let enabled = enabledResult == .success ? String(describing: enabledValue) : "unavailable"
+        let actions = actionNames(el).joined(separator: ",")
+        print("FAIL \(r) role=\(roleOf(el)) title=\(title) description=\(description) " +
+              "enabled=\(enabled) actions=[\(actions)]")
+    }
     exit(r == .success ? 0 : 1)
 }
 
