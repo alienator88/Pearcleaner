@@ -19,6 +19,11 @@ enum SpaceLensScanPhase: Equatable {
     case waitingForPermissions(String)
     case complete
     case cancelled
+
+    var isWaitingForPermissions: Bool {
+        if case .waitingForPermissions = self { return true }
+        return false
+    }
 }
 
 // Reading the system TCC.db requires Full Disk Access itself, so a readable db
@@ -75,13 +80,21 @@ actor SpaceLensScanner {
         gen <= cancelledThrough
     }
 
-    // MARK: Unprivileged scan
+    // MARK: Breadth-first scan
 
-    // Walks the target's top level in parallel waves. Walkers build `maxDepth` levels of
-    // the tree in a single traversal and publish partial subtrees while they run, so the
-    // first levels fill in before the deep ones finish.
-    func scan(target: URL, isFullDisk: Bool, maxDepth: Int = 1,
-              onPartialTree: ((SpaceLensNode) async -> Void)? = nil) async -> SpaceLensNode {
+    // Level-synchronous walk for every scan (queue or direct): depth 1 fully
+    // completes (its folders measured wave by wave) before depth 2 starts, and
+    // so on. Cancelling between levels leaves every finished level fully
+    // measured, and the published tree grows one ring at a time.
+    //
+    // Each depth is a wave of walker tasks over the folders the previous level
+    // discovered. walkDirectory(maxDepth: 1) measures a folder's whole subtree
+    // while exposing only its direct children, which is exactly what a BFS level
+    // needs: sizes come from the deep walk, the next frontier comes from the
+    // children it exposed in the same pass.
+    func breadthFirstScan(target: URL, isFullDisk: Bool, maxDepth: Int = 1,
+                          onPartialTree: ((SpaceLensNode) async -> Void)? = nil,
+                          onLevelFinished: ((Int) async -> Void)? = nil) async -> SpaceLensNode {
         generation += 1
         let gen = generation
         let skipFirmlinks = isFullDisk || target.path == "/"
@@ -99,14 +112,21 @@ actor SpaceLensScanner {
             return fileRoot
         }
 
-        // Publish a usable root before the walk so the UI has a target to show
-        await onPartialTree?(SpaceLensNode(url: target, name: rootName, isProtected: Self.isProtectedRoot(target.path)))
+        var root = SpaceLensNode(url: target, name: rootName, isProtected: Self.isProtectedRoot(target.path))
+        await onPartialTree?(root)
 
+        // Folders whose children the next level will expose: after the depth-1
+        // wave, the target's grandchildren (the walked dirs already exposed
+        // their own children, so re-walking those same dirs would change nothing).
+        // Files are measured, never queued; packages stay atomic tiles at any depth.
+        var frontier: [SpaceLensNode] = []
+
+        // Depth 1 wave over the target's own entries. The frontier bookkeeping
+        // differs from deeper waves, so the loop stays separate.
         let entries = Self.topLevelEntries(of: target, fm: fm)
-        let state = PartialState()
         var index = 0
         let waveSize = 8
-
+        var lastPublish = ContinuousClock.now
         while index < entries.count, !Task.isCancelled, !isCancelled(gen) {
             let wave = entries[index..<min(index + waveSize, entries.count)]
             index += wave.count
@@ -115,14 +135,9 @@ actor SpaceLensScanner {
                 for entry in wave {
                     group.addTask {
                         if entry.isDir {
-                            // Packages (.app bundles) measure recursively but stay one
-                            // atomic tile; plain directories expose their levels
-                            let depth = entry.isPackage ? 0 : maxDepth
-                            return await Self.walkDirectory(url: entry.url, skipFirmlinks: skipFirmlinks, maxDepth: depth) { partial in
-                                state.record(partial: partial)
-                                await Self.publishSnapshot(target: target, rootName: rootName,
-                                                           state: state, onPartialTree: onPartialTree)
-                            }
+                            // Packages measure recursively but stay one atomic tile
+                            let depth = entry.isPackage ? 0 : 1
+                            return await Self.walkDirectory(url: entry.url, skipFirmlinks: skipFirmlinks, maxDepth: depth)
                         }
                         return SpaceLensNode(url: entry.url,
                                              size: await Self.allocatedSize(url: entry.url) ?? 0,
@@ -130,59 +145,92 @@ actor SpaceLensScanner {
                     }
                 }
                 for await node in group {
-                    if node.accessError == "cancelled" { break }
-                    state.record(completion: node)
-                    await Self.publishSnapshot(target: target, rootName: rootName,
-                                               state: state, onPartialTree: onPartialTree)
+                    if isCancelled(gen) || Task.isCancelled {
+                        group.cancelAll()
+                        break
+                    }
+                    if node.accessError == "cancelled" { continue }
+                    root.children.append(node)
+                    root.size += node.size
+                    for child in node.children where child.isDirectoryOnDisk && !child.isPackage && child.accessError == nil {
+                        frontier.append(child)
+                    }
+                    // Same cadence rule as walkDirectory: at most one
+                    // partial publish per second
+                    if ContinuousClock.now - lastPublish >= .seconds(1) {
+                        lastPublish = ContinuousClock.now
+                        await onPartialTree?(root)
+                    }
                 }
             }
         }
 
-        return state.finalRoot(target: target, rootName: rootName)
-    }
-
-    // Thread-safe accumulation of walker results shared by the parallel group tasks
-    final class PartialState: @unchecked Sendable {
-        private let lock = NSLock()
-        private var completed: [SpaceLensNode] = []
-        private var running: [String: SpaceLensNode] = [:]
-
-        func record(partial: SpaceLensNode) {
-            lock.lock()
-            running[partial.url.path] = partial
-            lock.unlock()
-        }
-
-        func record(completion: SpaceLensNode) {
-            lock.lock()
-            completed.append(completion)
-            running.removeValue(forKey: completion.url.path)
-            lock.unlock()
-        }
-
-        var children: [SpaceLensNode] {
-            lock.lock()
-            defer { lock.unlock() }
-            return completed + Array(running.values)
-        }
-
-        func finalRoot(target: URL, rootName: String) -> SpaceLensNode {
-            var root = SpaceLensNode(url: target, name: rootName, isProtected: SpaceLensScanner.isProtectedRoot(target.path))
-            root.children = children
-            root.size = root.children.reduce(Int64(0)) { $0 + $1.size }
-            return root.sortedBySize()
-        }
-    }
-
-    nonisolated private static func publishSnapshot(target: URL, rootName: String,
-                                                    state: PartialState,
-                                                    onPartialTree: ((SpaceLensNode) async -> Void)?) async {
-        var root = SpaceLensNode(url: target, name: rootName, isProtected: isProtectedRoot(target.path))
-        // Walker partials and completions arrive pre-sorted at every level, so ranking
-        // the top children here is all the merge needs
-        root.children = state.children.sorted { $0.size > $1.size }
-        root.size = root.children.reduce(Int64(0)) { $0 + $1.size }
+        root = root.sortedBySize()
         await onPartialTree?(root)
+        await onLevelFinished?(1)
+
+        // Deeper levels. The wave re-walks each frontier folder with maxDepth 1:
+        // the walk measures the whole subtree again (sizes barely move, it is the
+        // same disk) and exposes the direct children the previous level's walk did
+        // not. The new frontier is the union of those children.
+        var level = 2
+        while level <= maxDepth, !Task.isCancelled, !isCancelled(gen) {
+            let expandable = frontier
+            guard !expandable.isEmpty else { break }
+            frontier = []
+
+            var replacements: [UUID: SpaceLensNode] = [:]
+            var cancelledMidWave = false
+            var waveItemCount = 0
+            var lastPublish = ContinuousClock.now
+            await withTaskGroup(of: SpaceLensNode.self) { group in
+                var index = 0
+                let waveSize = 8
+                while index < expandable.count, !Task.isCancelled, !isCancelled(gen) {
+                    let wave = expandable[index..<min(index + waveSize, expandable.count)]
+                    index += wave.count
+
+                    for parent in wave {
+                        group.addTask {
+                            await Self.walkDirectory(url: parent.url, skipFirmlinks: skipFirmlinks, maxDepth: 1)
+                        }
+                    }
+                    for await child in group {
+                        if isCancelled(gen) || Task.isCancelled {
+                            cancelledMidWave = true
+                            group.cancelAll()
+                            break
+                        }
+                        if child.accessError == "cancelled" { continue }
+                        replacements[child.id] = child
+                        for node in child.children where node.isDirectoryOnDisk && !node.isPackage && node.accessError == nil {
+                            frontier.append(node)
+                        }
+                        // Partial publishes inside the wave keep the chart alive;
+                        // time-throttled, same cadence rule as walkDirectory.
+                        waveItemCount += 1
+                        if waveItemCount % 50 == 0, ContinuousClock.now - lastPublish >= .seconds(1) {
+                            lastPublish = ContinuousClock.now
+                            let snapshot = root.replacing(replacements)
+                            await onPartialTree?(snapshot)
+                        }
+                    }
+                }
+            }
+            if cancelledMidWave {
+                // Keep the in-progress level's finished folders so the final tree
+                // matches the last partial the UI saw, not a smaller one
+                root = root.replacing(replacements).sortedBySize()
+                break
+            }
+
+            root = root.replacing(replacements).sortedBySize()
+            await onPartialTree?(root)
+            await onLevelFinished?(level)
+            level += 1
+        }
+
+        return root
     }
 
     // Rescans a single subtree. Returns nil only when the path is gone; files come

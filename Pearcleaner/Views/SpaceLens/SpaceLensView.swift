@@ -17,9 +17,24 @@ final class SpaceLensViewModel: ObservableObject {
     // Live child scans (lazy drill-down, post-trash rescans). The indicator stays
     // on while any of them runs even though the main scan phase is already complete
     @Published private(set) var runningChildScanCount = 0
+    // Level the active scan is currently measuring (BFS depth); nil when idle
+    @Published private(set) var scanningLevel: Int?
 
     private let scanner = SpaceLensScanner()
+    // Serial queue of scan requests: user-added folders wait here while another
+    // target measures, each running breadth-first when its turn comes
+    let scanQueue = ScanQueue()
     private var scanTask: Task<Void, Never>?
+
+    init() {
+        // The pump hands each dequeued item back to startScan; finishCurrent
+        // re-pumps after every scan lands, which is what makes the queue drain
+        scanQueue.starter = { [weak self] item in
+            self?.startScan(target: item.target, isFullDisk: item.isFullDisk,
+                            withPrivilege: item.withPrivilege, maxDepth: item.maxDepth)
+        }
+    }
+
     // Bumps on every startScan; a completion handler that lands after a restart
     // must not publish its stale tree or touch the new scan's phase. UUID() is
     // fine here, it only needs to differ across restarts of the same session.
@@ -49,10 +64,27 @@ final class SpaceLensViewModel: ObservableObject {
         return nil
     }
 
+    // Queue-driven scan entry. A free queue starts the scan immediately; a busy
+    // one parks the request as a pending row (deduped by target, privilege and
+    // depth) and starts it when the current scan lands.
+    func enqueueScan(target: URL, isFullDisk: Bool, withPrivilege: Bool = false, maxDepth: Int = 1) {
+        if isScanning || phase.isWaitingForPermissions {
+            scanQueue.enqueue(target: target, isFullDisk: isFullDisk, withPrivilege: withPrivilege, maxDepth: maxDepth)
+        } else {
+            startScan(target: target, isFullDisk: isFullDisk, withPrivilege: withPrivilege, maxDepth: maxDepth)
+        }
+    }
+
     func startScan(target: URL, isFullDisk: Bool, withPrivilege: Bool = false, maxDepth: Int = 1) {
-        cancelScan()
+        cancelRunningWork()
         let generation = UUID()
         scanGeneration = generation
+        scanningLevel = nil
+        // Every scan owns the queue slot: a direct restart (Resume, level
+        // change) replaces whatever ran before it, and its completion frees
+        // the slot so the queue pumps the next pending folder
+        scanQueue.claim(ScanQueueItem(id: UUID(), target: target, isFullDisk: isFullDisk,
+                                      withPrivilege: withPrivilege, maxDepth: maxDepth))
         lastTarget = target
         lastTargetWasFullDisk = isFullDisk
         lastTargetUsedPrivilege = withPrivilege
@@ -86,15 +118,23 @@ final class SpaceLensViewModel: ObservableObject {
                 }
             }
 
+            let levelFinished: (Int) async -> Void = { level in
+                await MainActor.run {
+                    guard self.scanGeneration == generation else { return }
+                    self.scanningLevel = level
+                }
+            }
+
             var tree: SpaceLensNode?
             if withPrivilege {
                 tree = await self.scanner.privilegedScan(duPath: target.path, rootName: target.lastPathComponent, onPartialTree: partial)
             } else {
-                tree = await self.scanner.scan(target: target, isFullDisk: isFullDisk, maxDepth: maxDepth, onPartialTree: partial)
+                tree = await self.scanner.breadthFirstScan(target: target, isFullDisk: isFullDisk, maxDepth: maxDepth, onPartialTree: partial, onLevelFinished: levelFinished)
             }
 
             await MainActor.run {
                 guard self.scanGeneration == generation else { return }
+                self.scanningLevel = nil
                 if let tree {
                     self.rootNode = tree
                     if case .scanning = self.phase {
@@ -113,6 +153,9 @@ final class SpaceLensViewModel: ObservableObject {
                 if self.focusedNodeID != nil && self.rootNode?.child(withID: self.focusedNodeID!) == nil {
                     self.focusedNodeID = nil
                 }
+                // Free the queue slot so the next pending target starts; no-op
+                // for scans started outside the queue
+                self.scanQueue.finishCurrent()
             }
         }
     }
@@ -146,7 +189,22 @@ final class SpaceLensViewModel: ObservableObject {
         }
     }
 
+    // Cancels the active scan only; pending queue rows survive, the queue
+    // pumps the next folder when the cancelled scan's task lands. A parked
+    // scan (permission wait) owns the slot without a task, so its cancel
+    // frees the slot directly.
     func cancelScan() {
+        let wasParked = phase.isWaitingForPermissions
+        cancelRunningWork()
+        if wasParked {
+            scanQueue.abandonCurrent()
+        }
+    }
+
+    // Stop the running scan and the permission poll without touching queue
+    // state: startScan's claim overwrites the slot anyway, and pumping here
+    // would stomp the scan the restart is about to begin.
+    private func cancelRunningWork() {
         scanTask?.cancel()
         permissionRetryTask?.cancel()
         permissionRetryTask = nil
@@ -162,9 +220,13 @@ final class SpaceLensViewModel: ObservableObject {
         scanTask = nil
     }
 
-    // Cancels the main scan and every running child scan together; the cancel
-    // button must mean "stop everything this view is measuring"
+    // Cancels the main scan, every running child scan, and drops every pending
+    // queue row; the cancel button must mean "stop everything this view is
+    // measuring", including what has not started yet. Pending rows clear
+    // first: a parked scan's abandon would otherwise pump the next row and
+    // restart it right before the clear.
     func cancelAllScans() {
+        scanQueue.clearPending()
         cancelScan()
         for task in childScanTasks.values {
             task.cancel()
@@ -444,6 +506,8 @@ struct SpaceLensView: View {
             .fixedSize()
             .frame(width: 100)
 
+            queueIndicator
+
             Picker(String(localized: "Mode"), selection: Binding(
                 get: { displayMode },
                 set: { displayModeRaw = $0.rawValue }
@@ -480,6 +544,62 @@ struct SpaceLensView: View {
         .padding()
     }
 
+    // MARK: Scan queue
+
+    // Queue status in the header: shows what is measuring, what waits, and
+    // lets any pending folder leave the queue without stopping the scan.
+    // Only pending rows surface it; a single plain scan has nothing waiting,
+    // and the banner already tells that story.
+    @ViewBuilder
+    private var queueIndicator: some View {
+        if !viewModel.scanQueue.items.isEmpty {
+            Menu {
+                if let current = viewModel.scanQueue.current {
+                    Section(String(localized: "Measuring")) {
+                        // NSMenu rows cannot host a live spinner; the ellipsis
+                        // is the established quiet "working" marker
+                        Label(current.displayName, systemImage: "ellipsis")
+                    }
+                }
+                Section(String(localized: "Pending")) {
+                    if viewModel.scanQueue.items.isEmpty {
+                        Text(String(localized: "No folders waiting"))
+                    }
+                    ForEach(viewModel.scanQueue.items) { item in
+                        // Menu rows are NSMenu items: the whole row is one
+                        // button, so the minus icon carries the remove meaning
+                        Button {
+                            viewModel.scanQueue.remove(item)
+                        } label: {
+                            HStack {
+                                Label(item.displayName, systemImage: "minus.circle")
+                                Spacer()
+                                Text(String(localized: "\(item.maxDepth) levels"))
+                            }
+                        }
+                        .help(String(localized: "Remove from queue"))
+                    }
+                    if !viewModel.scanQueue.items.isEmpty {
+                        Button(role: .destructive) {
+                            viewModel.scanQueue.clearPending()
+                        } label: {
+                            Label(String(localized: "Remove all"), systemImage: "trash")
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "list.number")
+                        .imageScale(.medium)
+                    Text("\(viewModel.scanQueue.items.count)")
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(String(localized: "Scan queue"))
+        }
+    }
+
     private var rescanWithPrivilegeButton: some View {
         VStack(spacing: 2) {
             Button {
@@ -506,13 +626,22 @@ struct SpaceLensView: View {
                 Text(String(localized: "Scanning \(path)"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
-                if let size = viewModel.rootNode?.size {
+                if let level = viewModel.scanningLevel {
+                    Text(String(localized: "Level \(level) of \(levels)"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                } else if let size = viewModel.rootNode?.size {
                     Text(String(localized: "Found \(formatBytes(size)) so far"))
                         .font(.system(size: 11))
                         .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
                 }
             }
             Spacer()
+            if !viewModel.scanQueue.items.isEmpty {
+                Text(String(localized: "\(viewModel.scanQueue.items.count) queued"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+            }
             Button {
                 viewModel.cancelAllScans()
             } label: {
@@ -754,12 +883,12 @@ struct SpaceLensView: View {
         panel.message = String(localized: "Choose a folder to measure")
         if panel.runModal() == .OK, let url = panel.url {
             lastPath = url.path
-            viewModel.startScan(target: url, isFullDisk: false, maxDepth: levels)
+            viewModel.enqueueScan(target: url, isFullDisk: false, maxDepth: levels)
         }
     }
 
     private func startFullDiskScan() {
-        viewModel.startScan(target: URL(fileURLWithPath: "/"), isFullDisk: true, maxDepth: levels)
+        viewModel.enqueueScan(target: URL(fileURLWithPath: "/"), isFullDisk: true, maxDepth: levels)
     }
 
     private func startPrivilegedScan() {
