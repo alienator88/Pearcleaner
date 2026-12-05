@@ -18,6 +18,7 @@ struct GitCleanupView: View {
     @State private var collapsedRepos: Set<String> = []
     @State private var showWorktreeConfirm = false
     @State private var showBranchConfirm = false
+    @State private var showPruneConfirm = false
     @State private var forceRemove = false
     @State private var showError = false
     @State private var errorMessage = ""
@@ -38,6 +39,7 @@ struct GitCleanupView: View {
         .background(ThemeColors.shared(for: colorScheme).primaryBG)
         .sheet(isPresented: $showWorktreeConfirm) { worktreeConfirmSheet }
         .sheet(isPresented: $showBranchConfirm) { branchConfirmSheet }
+        .sheet(isPresented: $showPruneConfirm) { pruneConfirmSheet }
         .alert(String(localized: "Error"), isPresented: $showError) {
             Button(String(localized: "OK"), role: .cancel) {}
         } message: {
@@ -275,7 +277,7 @@ struct GitCleanupView: View {
             .buttonStyle(SimpleButtonStyle(icon: "trash", label: String(localized: "Remove \(String(selectedRemovableWorktrees.count)) Worktrees…"), help: String(localized: "Remove the selected worktree folders")))
             .disabled(selectedRemovableWorktrees.isEmpty)
             Button {
-                Task { for repo in selectedStaleRepos { await engine.prune(repo: repo) }; selectedStaleRepoIDs = [] }
+                showPruneConfirm = true
             } label: {
                 Text(String(localized: "Prune"))
             }
@@ -383,6 +385,48 @@ struct GitCleanupView: View {
                     }
                 }
                 .disabled(entries.isEmpty)
+            }
+        }
+    }
+
+    private var pruneConfirmSheet: some View {
+        let repos = selectedStaleRepos
+        let staleCounts = repos.map { repo in engine.worktrees(for: repo).filter { $0.isStale }.count }
+        let totalStale = staleCounts.reduce(0, +)
+        return StandardSheetView(
+            title: String(localized: "Prune \(String(totalStale)) stale entries?"),
+            width: 480,
+            height: 320,
+            onClose: { showPruneConfirm = false }
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(String(localized: "Pruning clears worktree metadata entries whose folders no longer exist. No files are deleted."))
+                    .font(.callout)
+                Text(String(localized: "Repositories:"))
+                    .font(.callout)
+                    .fontWeight(.semibold)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(repos.enumerated()), id: \.offset) { index, repo in
+                            Text(String(localized: "\(String(repo.name)) - \(String(staleCounts[index])) stale"))
+                                .font(.caption)
+                        }
+                    }
+                }
+                .frame(maxHeight: 120)
+            }
+        } actionButtons: {
+            HStack {
+                Button(String(localized: "Cancel")) { showPruneConfirm = false }
+                Button(String(localized: "Prune \(String(totalStale)) Entries")) {
+                    let toPrune = repos
+                    showPruneConfirm = false
+                    Task {
+                        for repo in toPrune { await engine.prune(repo: repo) }
+                        selectedStaleRepoIDs = []
+                    }
+                }
+                .disabled(totalStale == 0)
             }
         }
     }
