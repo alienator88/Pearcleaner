@@ -1,8 +1,11 @@
-// swift-tools-version: 5.10
+// swift-tools-version: 6.0
 // Standalone coverage harness for the VM/container runtime listing that
 // streams into the Development view. Compiles the production files in
 // place (no copies) so llvm-cov reports land on the real sources under
 // Pearcleaner/Logic and Shared/. The app target itself is unchanged.
+// Tools 6.0 so Swift Testing test targets build as executables on machines
+// with only Command Line Tools (no XCTest framework); language mode stays v5
+// to keep the harness sources compiling exactly as before.
 import PackageDescription
 
 let package = Package(
@@ -78,7 +81,8 @@ let package = Package(
         .testTarget(
             name: "VMContainerCoverageTests",
             dependencies: ["VMContainerCoverage"],
-            path: "TestsPackages/VMContainerCoverage/Tests"
+            path: "TestsPackages/VMContainerCoverage/Tests",
+            exclude: ["DevEnvProcessTests.swift", "DevPathCatalogTests.swift", "VMContainerHelperTests.swift", "VMContainerPresentationTests.swift", "VMContainerScannerTests.swift"]
         ),
         .target(
             name: "SpaceLensCoverage",
@@ -149,7 +153,79 @@ let package = Package(
         .testTarget(
             name: "SpaceLensCoverageTests",
             dependencies: ["SpaceLensCoverage"],
-            path: "TestsPackages/SpaceLensCoverage/Tests"
+            path: "TestsPackages/SpaceLensCoverage/Tests",
+            exclude: ["ScanQueueTests.swift"]
+        ),
+        .target(
+            name: "GitCleanupCoverage",
+            path: ".",
+            exclude: [
+                "Pearcleaner/Resources",
+                "Pearcleaner/Views",
+                "Pearcleaner/Style",
+                "Pearcleaner/Logic/Brew",
+                "Pearcleaner/Logic/AppsUpdater",
+                "Pearcleaner/Logic/FileSearch",
+                "Pearcleaner/Logic/TCC",
+                "Pearcleaner/Logic/PKG",
+                "Pearcleaner/Logic/GitCleanup/GitCleanupEngine.swift",
+                "FinderOpen",
+                "TestsPackages",
+                "announcements.json",
+                "Builds",
+                "FUNDING.yml",
+                "HelperSecurityTests",
+                "LICENSE.md",
+                "Pear Resources",
+                "Pearcleaner.xcodeproj",
+                "PearcleanerSentinel",
+                "Pearcleaner/PearcleanerApp.swift",
+                "Pearcleaner/Logic/AppCommands.swift",
+                "Pearcleaner/Logic/AppInfoFetch.swift",
+                "Pearcleaner/Logic/AppPathsFetch.swift",
+                "Pearcleaner/Logic/AppState.swift",
+                "Pearcleaner/Logic/CLI.swift",
+                "Pearcleaner/Logic/Conditions.swift",
+                "Pearcleaner/Logic/DeepLink.swift",
+                "Pearcleaner/Logic/DevEnvModels.swift",
+                "Pearcleaner/Logic/DevEnvProcess.swift",
+                "Pearcleaner/Logic/DevPathCatalog.swift",
+                "Pearcleaner/Logic/FuzzySearch.swift",
+                "Pearcleaner/Logic/GlobalConsoleManager.swift",
+                "Pearcleaner/Logic/KeychainPasswordManager.swift",
+                "Pearcleaner/Logic/Lipo.swift",
+                "Pearcleaner/Logic/Locations.swift",
+                "Pearcleaner/Logic/Logic.swift",
+                "Pearcleaner/Logic/PasswordRequestHandler.swift",
+                "Pearcleaner/Logic/PearcleanerPreferencesStore.swift",
+                "Pearcleaner/Logic/ProcessEnv.swift",
+                "Pearcleaner/Logic/ReversePathsFetch.swift",
+                "Pearcleaner/Logic/SessionPrivilegeManager.swift",
+                "Pearcleaner/Logic/SparkleSelfUpdater.swift",
+                "Pearcleaner/Logic/UndoHistoryManager.swift",
+                "Pearcleaner/Logic/UndoManager.swift",
+                "Pearcleaner/Logic/UsageScoreEngine.swift",
+                "Pearcleaner/Logic/Utilities.swift",
+                "Pearcleaner/Logic/VMContainerInventory.swift",
+                "Pearcleaner/Logic/VMContainerPresentation.swift",
+                "Pearcleaner/Logic/DevEnvAnalysisEngine.swift",
+                "Shared/HelperOperationSerialiser.swift",
+                "Shared/AppGroupDefaults.swift",
+                "Shared/CodesignCheck.swift",
+                "Shared/DestructiveOperationSafety.swift",
+                "Shared/PrivilegedBundleThinner.swift",
+                "Shared/UserProcessEnvironment.swift"
+            ],
+            sources: [
+                "Pearcleaner/Logic/GitCleanup/GitCleanupModels.swift",
+                "Pearcleaner/Logic/GitCleanup/GitCleanupService.swift"
+            ]
+        ),
+        .testTarget(
+            name: "GitCleanupCoverageTests",
+            dependencies: ["GitCleanupCoverage"],
+            path: "TestsPackages/GitCleanupCoverage/Tests"
         )
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )

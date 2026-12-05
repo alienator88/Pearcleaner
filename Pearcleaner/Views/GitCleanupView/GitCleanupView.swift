@@ -1,0 +1,593 @@
+//
+//  GitCleanupView.swift
+//  Pearcleaner
+//
+
+import SwiftUI
+import AlinFoundation
+
+struct GitCleanupView: View {
+    @EnvironmentObject private var engine: GitCleanupEngine
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("settings.gitCleanup.lastFolder") private var lastFolder: String = ""
+    @AppStorage("settings.gitCleanup.depth") private var depth: Int = 3
+
+    @State private var selectedWorktreeIDs: Set<String> = []
+    @State private var selectedBranchIDs: Set<String> = []
+    @State private var selectedStaleRepoIDs: Set<String> = []
+    @State private var collapsedRepos: Set<String> = []
+    @State private var showWorktreeConfirm = false
+    @State private var showBranchConfirm = false
+    @State private var forceRemove = false
+    @State private var showError = false
+    @State private var errorMessage = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            if engine.repos.isEmpty && !engine.isScanning {
+                emptyState
+            } else {
+                tableArea
+                if !engine.repos.isEmpty {
+                    actionBar
+                }
+            }
+        }
+        .background(ThemeColors.shared(for: colorScheme).primaryBG)
+        .sheet(isPresented: $showWorktreeConfirm) { worktreeConfirmSheet }
+        .sheet(isPresented: $showBranchConfirm) { branchConfirmSheet }
+        .alert(String(localized: "Error"), isPresented: $showError) {
+            Button(String(localized: "OK"), role: .cancel) {}
+        } message: {
+            Text(errorMessage)
+        }
+        .onChange(of: engine.lastScanError) { _, newValue in
+            if let err = newValue {
+                errorMessage = err
+                showError = true
+                engine.clearError()
+            }
+        }
+    }
+
+    // MARK: - Header
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Text(String(localized: "Git Cleanup"))
+                .font(.title2)
+                .fontWeight(.bold)
+                .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
+            if engine.isScanning {
+                ProgressView()
+                    .controlSize(.small)
+                if let progress = engine.scanProgress {
+                    Text(progress)
+                        .font(.callout)
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            selectMenu
+            if engine.repos.isEmpty && !engine.isScanning {
+                Picker(String(localized: "Scan depth"), selection: $depth) {
+                    ForEach(1...6, id: \.self) { level in
+                        Text(String(localized: "Depth \(String(level))")).tag(level)
+                    }
+                }
+                .frame(width: 130)
+                Button {
+                    scanFolder()
+                } label: {
+                    Label(String(localized: "Scan"), systemImage: "magnifyingglass")
+                }
+                .buttonStyle(SimpleButtonStyle(icon: "magnifyingglass", label: String(localized: "Scan"), help: String(localized: "Scan the chosen folder for git repositories")))
+            } else {
+                Button {
+                    scanFolder()
+                } label: {
+                    Label(String(localized: "Rescan"), systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(SimpleButtonStyle(icon: "arrow.clockwise", label: String(localized: "Rescan"), help: String(localized: "Rescan the folder")))
+            }
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 10)
+    }
+
+    private var selectMenu: some View {
+        Menu {
+            Button(String(localized: "Select merged branches")) {
+                selectedBranchIDs = Set(engine.repos.flatMap { repo in engine.branches(for: repo).filter { $0.isDeletable }.map { $0.id } })
+            }
+            Button(String(localized: "Select prunable entries")) {
+                selectedStaleRepoIDs = Set(engine.repos.filter { repo in engine.worktrees(for: repo).contains { $0.isStale } }.map { $0.id })
+            }
+            Button(String(localized: "Clear selection")) {
+                selectedWorktreeIDs = []
+                selectedBranchIDs = []
+                selectedStaleRepoIDs = []
+            }
+        } label: {
+            Label(String(localized: "Select"), systemImage: "checkmark.circle")
+        }
+        .disabled(engine.repos.isEmpty)
+    }
+
+    // MARK: - Empty state
+
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "arrow.triangle.branch")
+                .font(.system(size: 44))
+                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+            Text(String(localized: "Choose a folder to scan for git repositories."))
+                .font(.title3)
+                .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
+            if !lastFolder.isEmpty {
+                Text(lastFolder)
+                    .font(.callout)
+                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+            }
+            Button {
+                scanFolder()
+            } label: {
+                Label(String(localized: "Choose Folder and Scan"), systemImage: "folder")
+            }
+            .buttonStyle(SimpleButtonStyle(icon: "folder", label: String(localized: "Choose Folder and Scan"), help: String(localized: "Pick a base folder and scan it for git repositories")))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Table
+
+    private var tableArea: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                if engine.isScanning && engine.repos.isEmpty && engine.scanProgress != nil {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(engine.scanProgress!)
+                            .font(.callout)
+                            .padding(.leading, 6)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                }
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(engine.repos) { repo in
+                        repoSection(repo)
+                    }
+                }
+                if !engine.isScanning && engine.repos.isEmpty && engine.scanProgress == nil && engine.lastScanFolder != nil {
+                    Text(String(localized: "No git repositories found in \(String(engine.lastScanFolder!.lastPathComponent)). Try another folder or increase scan depth."))
+                        .font(.callout)
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                        .padding()
+                }
+            }
+        }
+    }
+
+    private func repoSection(_ repo: GitRepoInfo) -> some View {
+        let wts = engine.worktrees(for: repo)
+        let brs = engine.branches(for: repo)
+        let collapsed = collapsedRepos.contains(repo.id)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                if repo.isBare {
+                    Text(String(localized: "bare repository - read only"))
+                        .font(.caption2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.15))
+                        .foregroundStyle(.orange)
+                        .clipShape(Capsule())
+                }
+                Button {
+                    if collapsed { collapsedRepos.remove(repo.id) } else { collapsedRepos.insert(repo.id) }
+                } label: {
+                    HStack {
+                        Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                            .font(.caption)
+                        Text(repo.name)
+                            .font(.headline)
+                        Text(formatBytes(engine.totalWorktreeSize(for: repo)))
+                            .font(.callout)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    }
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                Button(String(localized: "Select all worktrees in this repo")) {
+                    let removable = wts.filter { $0.isRemovable }
+                    if removable.allSatisfy({ selectedWorktreeIDs.contains($0.id) }) {
+                        removable.forEach { selectedWorktreeIDs.remove($0.id) }
+                    } else {
+                        removable.forEach { selectedWorktreeIDs.insert($0.id) }
+                    }
+                }
+                .font(.caption)
+                .disabled(wts.filter { $0.isRemovable }.isEmpty)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            if !collapsed {
+                Group {
+                    ForEach(wts) { entry in
+                        WorktreeRow(entry: entry, isSelected: selectedWorktreeIDs.contains(entry.id), hasError: engine.rowErrors[entry.id]) {
+                            if entry.isRemovable {
+                                if selectedWorktreeIDs.contains(entry.id) { selectedWorktreeIDs.remove(entry.id) } else { selectedWorktreeIDs.insert(entry.id) }
+                            }
+                        }
+                    }
+                    ForEach(brs) { entry in
+                        BranchRow(entry: entry, isSelected: selectedBranchIDs.contains(entry.id), hasError: engine.rowErrors[entry.id]) {
+                            if entry.isDeletable {
+                                if selectedBranchIDs.contains(entry.id) { selectedBranchIDs.remove(entry.id) } else { selectedBranchIDs.insert(entry.id) }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
+            Divider()
+        }
+    }
+
+    // MARK: - Action bar
+
+    private var selectedRemovableWorktrees: [WorktreeEntry] {
+        engine.selectedWorktrees(selectedWorktreeIDs).filter { $0.isRemovable }
+    }
+
+    private var selectedDeletableBranches: [BranchEntry] {
+        engine.selectedBranches(selectedBranchIDs).filter { $0.isDeletable }
+    }
+
+    private var selectedStaleRepos: [GitRepoInfo] {
+        engine.repos.filter { selectedStaleRepoIDs.contains($0.id) }
+    }
+
+    private var actionBar: some View {
+        HStack(spacing: 12) {
+            Spacer()
+            Button {
+                showBranchConfirm = true
+            } label: {
+                Text(String(localized: "Delete \(String(selectedDeletableBranches.count)) Branches…"))
+            }
+            .buttonStyle(SimpleButtonStyle(icon: "scissors", label: String(localized: "Delete \(String(selectedDeletableBranches.count)) Branches…"), help: String(localized: "Delete the selected merged branches")))
+            .disabled(selectedDeletableBranches.isEmpty)
+            Button {
+                showWorktreeConfirm = true
+            } label: {
+                Text(String(localized: "Remove \(String(selectedRemovableWorktrees.count)) Worktrees…"))
+            }
+            .buttonStyle(SimpleButtonStyle(icon: "trash", label: String(localized: "Remove \(String(selectedRemovableWorktrees.count)) Worktrees…"), help: String(localized: "Remove the selected worktree folders")))
+            .disabled(selectedRemovableWorktrees.isEmpty)
+            Button {
+                Task { for repo in selectedStaleRepos { await engine.prune(repo: repo) }; selectedStaleRepoIDs = [] }
+            } label: {
+                Text(String(localized: "Prune"))
+            }
+            .buttonStyle(SimpleButtonStyle(icon: "gobackward.minus", label: String(localized: "Prune"), help: String(localized: "Prune stale worktree metadata entries")))
+            .disabled(selectedStaleRepos.isEmpty)
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 10)
+        .background(ThemeColors.shared(for: colorScheme).primaryBG)
+    }
+
+    // MARK: - Confirmations
+
+    private var worktreeConfirmSheet: some View {
+        let entries = selectedRemovableWorktrees
+        let skippedDirty = entries.filter { $0.dirtyFileCount > 0 && !forceRemove }.count
+        let included = entries.filter { $0.dirtyFileCount == 0 || forceRemove }
+        let freed = included.reduce(Int64(0)) { $0 + $1.sizeBytes }
+        return StandardSheetView(
+            title: String(localized: "Remove \(String(entries.count)) worktrees? (keeps their branches)"),
+            width: 480,
+            height: 420,
+            onClose: { showWorktreeConfirm = false }
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(String(localized: "This deletes the checked-out folders from disk. Branches and commit history stay in their repositories."))
+                    .font(.callout)
+                Text(String(localized: "Folders to remove:"))
+                    .font(.callout)
+                    .fontWeight(.semibold)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(entries) { entry in
+                            Text(worktreeLine(entry))
+                                .font(.caption)
+                        }
+                    }
+                }
+                .frame(maxHeight: 140)
+                Text(String(localized: "Frees about \(String(formatBytes(freed)).description). Commits are not lost; branches remain and can be checked out again."))
+                    .font(.callout)
+                if skippedDirty > 0 {
+                    Text(String(localized: "Skipped: \(String(skippedDirty)) worktree(s) have uncommitted changes (enable force remove to include them - changes will be lost)."))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                Text(String(localized: "Folders are deleted immediately, not moved to Trash."))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                Toggle(String(localized: "Force remove dirty worktrees"), isOn: $forceRemove)
+                    .disabled(false)
+            }
+        } actionButtons: {
+            HStack {
+                Button(String(localized: "Cancel")) { showWorktreeConfirm = false }
+                Button(String(localized: "Remove \(String(included.count)) Worktrees")) {
+                    let toRemove = included
+                    showWorktreeConfirm = false
+                    Task {
+                        await engine.removeWorktrees(toRemove, force: forceRemove)
+                        selectedWorktreeIDs = []
+                        forceRemove = false
+                    }
+                }
+                .disabled(included.isEmpty)
+            }
+        }
+    }
+
+    private func worktreeLine(_ entry: WorktreeEntry) -> String {
+        let branchPart: String
+        if let branch = entry.branch {
+            branchPart = String(localized: "branch: \(String(branch))")
+        } else if let sha = entry.detachedSHA {
+            branchPart = String(localized: "detached at \(String(sha))")
+        } else {
+            branchPart = ""
+        }
+        return String(localized: "\(String(entry.path)) (\(String(branchPart))) - \(String(formatBytes(entry.sizeBytes)))")
+    }
+
+    private var branchConfirmSheet: some View {
+        let entries = selectedDeletableBranches
+        return StandardSheetView(
+            title: String(localized: "Delete \(String(entries.count)) branches?"),
+            width: 440,
+            height: 280,
+            onClose: { showBranchConfirm = false }
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(String(localized: "All selected branches are fully merged. Deleting a branch removes its ref, not the working files or the repository."))
+                    .font(.callout)
+                Text(String(localized: "Branches: \(String(entries.map(\.name).joined(separator: ", ")))"))
+                    .font(.callout)
+            }
+        } actionButtons: {
+            HStack {
+                Button(String(localized: "Cancel")) { showBranchConfirm = false }
+                Button(String(localized: "Delete \(String(entries.count)) Branches")) {
+                    let toDelete = entries
+                    showBranchConfirm = false
+                    Task {
+                        await engine.deleteBranches(toDelete)
+                        selectedBranchIDs = []
+                    }
+                }
+                .disabled(entries.isEmpty)
+            }
+        }
+    }
+
+    // MARK: - Folder picking
+
+    private func scanFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.message = String(localized: "Choose a folder to scan for git repositories")
+        if !lastFolder.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: lastFolder)
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            lastFolder = url.path
+            selectedWorktreeIDs = []
+            selectedBranchIDs = []
+            selectedStaleRepoIDs = []
+            Task {
+                await engine.scan(folder: url, depth: depth)
+            }
+        }
+    }
+}
+
+// MARK: - Rows
+
+struct WorktreeRow: View {
+    let entry: WorktreeEntry
+    let isSelected: Bool
+    let hasError: String?
+    let onToggle: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var showDetail = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(entry.isRemovable ? (isSelected ? Color.accentColor : ThemeColors.shared(for: colorScheme).secondaryText) : ThemeColors.shared(for: colorScheme).secondaryText.opacity(0.4))
+                .onTapGesture { onToggle() }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(entry.path)
+                        .font(.callout)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if entry.isMainWorktree {
+                        badge(String(localized: "main checkout"))
+                    }
+                    if entry.isStale {
+                        badge(String(localized: "stale"), color: .orange)
+                    }
+                    if let sha = entry.detachedSHA {
+                        badge(String(localized: "detached at \(String(sha))"))
+                    }
+                }
+                HStack(spacing: 8) {
+                    if let branch = entry.branch {
+                        Text(String(localized: "branch: \(String(branch))"))
+                            .font(.caption)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    }
+                    Text(formatBytes(entry.sizeBytes))
+                        .font(.caption)
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    if let date = entry.lastCommitDate {
+                        Text(formatRelativeTime(date))
+                            .font(.caption)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    }
+                    if entry.dirtyFileCount > 0 {
+                        badge(String(localized: "\(String(entry.dirtyFileCount)) uncommitted"), color: .orange)
+                    }
+                    if let err = hasError {
+                        Text(err)
+                            .font(.caption2)
+                            .foregroundStyle(.red)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            Spacer()
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { onToggle() }
+        .onTapGesture(count: 2) { showDetail = true }
+        .popover(isPresented: $showDetail) {
+            worktreeDetail
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func badge(_ text: String, color: Color = .blue) -> some View {
+        Text(text)
+            .font(.caption2)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(color.opacity(0.15))
+            .foregroundStyle(color)
+            .clipShape(Capsule())
+    }
+
+    private var worktreeDetail: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let author = entry.lastCommitAuthor {
+                Text(String(localized: "Author: \(String(author))")).font(.callout)
+            }
+            if let subject = entry.lastCommitSubject {
+                Text(String(localized: "Subject: \(String(subject))")).font(.callout)
+            }
+            if let date = entry.lastCommitDate {
+                Text(String(localized: "Last commit: \(String(date.formatted()))")).font(.callout)
+            }
+            if entry.isStale {
+                Text(String(localized: "Stale entry: the folder no longer exists. Use Prune to clear it.")).font(.callout)
+            }
+        }
+        .frame(width: 300, alignment: .leading)
+        .padding()
+    }
+}
+
+struct BranchRow: View {
+    let entry: BranchEntry
+    let isSelected: Bool
+    let hasError: String?
+    let onToggle: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var showDetail = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(entry.isDeletable ? (isSelected ? Color.accentColor : ThemeColors.shared(for: colorScheme).secondaryText) : ThemeColors.shared(for: colorScheme).secondaryText.opacity(0.4))
+                .onTapGesture { onToggle() }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.caption)
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    Text(entry.name)
+                        .font(.callout)
+                    if entry.isDefault {
+                        badge(String(localized: "default branch"))
+                    }
+                    if entry.isMergedIntoDefault && !entry.isDefault {
+                        badge(String(localized: "merged"), color: .green)
+                    }
+                    if entry.checkedOutInWorktree {
+                        badge(String(localized: "checked out"), color: .orange)
+                    }
+                }
+                HStack(spacing: 8) {
+                    if let date = entry.lastCommitDate {
+                        Text(formatRelativeTime(date))
+                            .font(.caption)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    }
+                    if !entry.isDefault && (entry.aheadOfDefault > 0 || entry.behindDefault > 0) {
+                        Text(String(localized: "ahead \(String(entry.aheadOfDefault)) / behind \(String(entry.behindDefault))"))
+                            .font(.caption)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    }
+                    if let err = hasError {
+                        Text(err)
+                            .font(.caption2)
+                            .foregroundStyle(.red)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            Spacer()
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { onToggle() }
+        .onTapGesture(count: 2) { showDetail = true }
+        .popover(isPresented: $showDetail) {
+            branchDetail
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func badge(_ text: String, color: Color = .blue) -> some View {
+        Text(text)
+            .font(.caption2)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(color.opacity(0.15))
+            .foregroundStyle(color)
+            .clipShape(Capsule())
+    }
+
+    private var branchDetail: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let author = entry.lastCommitAuthor {
+                Text(String(localized: "Author: \(String(author))")).font(.callout)
+            }
+            if let subject = entry.lastCommitSubject {
+                Text(String(localized: "Subject: \(String(subject))")).font(.callout)
+            }
+            if let date = entry.lastCommitDate {
+                Text(String(localized: "Last commit: \(String(date.formatted()))")).font(.callout)
+            }
+            if !entry.isDefault {
+                Text(String(localized: "Ahead \(String(entry.aheadOfDefault)) / behind \(String(entry.behindDefault)) relative to the default branch.")).font(.callout)
+            }
+        }
+        .frame(width: 300, alignment: .leading)
+        .padding()
+    }
+}

@@ -21,6 +21,7 @@ struct MainWindow: View {
     // Development analysis survives page switches the same way: the engine
     // keeps scanning in the background while the user reads another page
     @StateObject private var devEnvEngine = DevEnvAnalysisEngine()
+    @StateObject private var gitCleanupEngine = GitCleanupEngine()
     @ObservedObject private var activityManager = ViewActivityManager.shared
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var locations: Locations
@@ -93,6 +94,12 @@ struct MainWindow: View {
                                 withConsole {
                                     SpaceLensView()
                                         .environmentObject(spaceLensViewModel)
+                                }
+
+                            case .gitCleanup:
+                                withConsole {
+                                    GitCleanupView()
+                                        .environmentObject(gitCleanupEngine)
                                 }
 
                             case .packages:

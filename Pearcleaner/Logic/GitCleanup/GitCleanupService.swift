@@ -1,0 +1,375 @@
+//
+//  GitCleanupService.swift
+//  Pearcleaner
+//
+
+import Foundation
+
+enum GitCleanupError: LocalizedError {
+    case gitMissing
+    case gitFailed(String)
+    case scanFolderUnreadable(String)
+    case mainWorktreeProtected
+    case branchProtected(String)
+    case dirtyWorktree(String)
+    case staleEntry(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .gitMissing:
+            return String(localized: "git isn't available. Pearcleaner uses the git command-line tool; install Xcode Command Line Tools and try again.")
+        case .gitFailed(let message):
+            return String(localized: "git failed: \(String(message))")
+        case .scanFolderUnreadable(let name):
+            return String(localized: "Pearcleaner can't read \(String(name)). Check folder permissions in Finder (Get Info) and try again.")
+        case .mainWorktreeProtected:
+            return String(localized: "The main worktree cannot be removed.")
+        case .branchProtected(let name):
+            return String(localized: "Branch \(String(name)) is the default branch, checked out in a worktree, or not fully merged, so it cannot be deleted.")
+        case .dirtyWorktree(let path):
+            return String(localized: "Worktree \(String(path)) has uncommitted changes.")
+        case .staleEntry(let path):
+            return String(localized: "Stale entry \(String(path)) must be pruned, not removed.")
+        }
+    }
+}
+
+protocol GitCleanupServicing {
+    func scanBaseFolder(_ url: URL, depth: Int) async throws -> [GitRepoInfo]
+    func loadWorktrees(repo: GitRepoInfo) async throws -> [WorktreeEntry]
+    func loadBranches(repo: GitRepoInfo) async throws -> [BranchEntry]
+    func removeWorktree(_ entry: WorktreeEntry, force: Bool) async throws
+    func deleteBranch(_ entry: BranchEntry) async throws
+    func pruneWorktrees(repo: GitRepoInfo) async throws
+}
+
+final class GitCleanupService: GitCleanupServicing {
+    private static let gitPath = "/usr/bin/git"
+
+    init() {}
+
+    // MARK: - Process plumbing
+
+    private func runGit(_ arguments: [String], cwd: URL? = nil) async throws -> String {
+        guard FileManager.default.fileExists(atPath: Self.gitPath) else {
+            throw GitCleanupError.gitMissing
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: Self.gitPath)
+        process.arguments = arguments
+        if let cwd {
+            process.currentDirectoryURL = cwd
+        }
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        // terminationHandler is registered before run() so the exit signal
+        // can never be missed even if the child exits immediately
+        let exitStatus: Int32 = try await withCheckedThrowingContinuation { continuation in
+            let state = ExitState()
+            process.terminationHandler = { process in
+                guard state.claim() else { return }
+                continuation.resume(returning: process.terminationStatus)
+            }
+            do {
+                try process.run()
+            } catch {
+                if state.claim() {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        // Read both pipes concurrently: a full stderr pipe would block the
+        // child if stdout were drained first
+        let outData: Data, errData: Data
+        async let outAsync = readToEnd(outPipe)
+        async let errAsync = readToEnd(errPipe)
+        outData = try await outAsync
+        errData = try await errAsync
+        guard exitStatus == 0 else {
+            let err = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            throw GitCleanupError.gitFailed(err.isEmpty ? "exit \(exitStatus)" : err)
+        }
+        return String(data: outData, encoding: .utf8) ?? ""
+    }
+
+    private func readToEnd(_ pipe: Pipe) -> Data {
+        pipe.fileHandleForReading.readDataToEndOfFile()
+    }
+
+    private final class ExitState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var claimed = false
+        func claim() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if claimed { return false }
+            claimed = true
+            return true
+        }
+    }
+
+    // MARK: - Scan
+
+    func scanBaseFolder(_ url: URL, depth: Int) async throws -> [GitRepoInfo] {
+        var repos: [GitRepoInfo] = []
+        var seen = Set<String>()
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
+            throw GitCleanupError.scanFolderUnreadable(url.lastPathComponent)
+        }
+        func walk(_ dir: URL, level: Int) {
+            guard level <= depth else { return }
+            var children: [URL] = []
+            if let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+                children = items
+            } else {
+                return
+            }
+            for child in children {
+                var childIsDir = false
+                if let val = try? child.resourceValues(forKeys: [.isDirectoryKey]), val.isDirectory == true { childIsDir = true }
+                if !childIsDir { continue }
+                // .git is hidden and excluded by skipsHiddenFiles; repos are dirs
+                // that contain a .git dir (or a .git file for linked worktrees)
+                let gitPath = child.appendingPathComponent(".git")
+                var gitIsDir = false
+                if let val = try? gitPath.resourceValues(forKeys: [.isDirectoryKey]) { gitIsDir = val.isDirectory ?? false }
+                let gitIsFile = fm.fileExists(atPath: gitPath.path) && !gitIsDir
+                if gitIsDir || gitIsFile {
+                    if let repo = self.describeRepo(at: child), !seen.contains(repo.id) {
+                        seen.insert(repo.id)
+                        repos.append(repo)
+                    }
+                    return
+                }
+                walk(child, level: level + 1)
+            }
+        }
+        walk(url, level: 0)
+        return repos.sorted { $0.path < $1.path }
+    }
+
+    private func describeRepo(at dir: URL) -> GitRepoInfo? {
+        var isBare = false
+        if let out = try? runGitSync(["rev-parse", "--is-bare-repository"], cwd: dir) {
+            isBare = out.trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+        }
+        var defaultBranch: String? = nil
+        if !isBare, let out = try? runGitSync(["symbolic-ref", "--short", "HEAD"], cwd: dir) {
+            let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            defaultBranch = trimmed.isEmpty ? nil : trimmed
+        } else if isBare, let out = try? runGitSync(["symbolic-ref", "--short", "HEAD"], cwd: dir) {
+            let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            defaultBranch = trimmed.isEmpty ? nil : trimmed
+        }
+        // git resolves /var to /private/var etc, so normalize the repo root
+        // the same way git reports worktree paths
+        let path = dir.standardizedFileURL.resolvingSymlinksInPath().path
+        let normalized = path.hasPrefix("/var/") ? "/private" + path : path
+        return GitRepoInfo(
+            id: normalized,
+            path: normalized,
+            name: dir.lastPathComponent,
+            defaultBranch: defaultBranch,
+            isBare: isBare
+        )
+    }
+
+    // Synchronous variant used only during the recursive directory walk, which
+    // is itself a synchronous helper executed off the main actor.
+    private func runGitSync(_ arguments: [String], cwd: URL) throws -> String {
+        let sem = DispatchSemaphore(value: 0)
+        var result: Result<String, Error> = .failure(GitCleanupError.gitFailed("internal"))
+        Task {
+            do { result = .success(try await self.runGit(arguments, cwd: cwd)) }
+            catch { result = .failure(error) }
+            sem.signal()
+        }
+        sem.wait()
+        switch result {
+        case .success(let out): return out
+        case .failure(let err): throw err
+        }
+    }
+
+    // MARK: - Worktrees
+
+    func loadWorktrees(repo: GitRepoInfo) async throws -> [WorktreeEntry] {
+        // --porcelain output is stanzas separated by blank lines; each stanza
+        // starts with a "worktree <path>" attribute line
+        let out = try await runGit(["worktree", "list", "--porcelain"], cwd: URL(fileURLWithPath: repo.path))
+        var entries: [WorktreeEntry] = []
+        var stanzas: [[String]] = []
+        var current: [String] = []
+        for line in out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+            if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                if !current.isEmpty { stanzas.append(current); current = [] }
+            } else {
+                current.append(line)
+            }
+        }
+        if !current.isEmpty { stanzas.append(current) }
+        let stanzasWork = stanzas
+        for (index, stanza) in stanzasWork.enumerated() {
+            var path: String? = nil
+            var head: String? = nil
+            var branch: String? = nil
+            var bare = false
+            var detached = false
+            for line in stanza {
+                if line.hasPrefix("worktree ") { path = String(line.dropFirst("worktree ".count)) }
+                else if line.hasPrefix("HEAD ") { head = String(line.dropFirst("HEAD ".count)) }
+                // porcelain emits the full ref (refs/heads/x); strip to the short name
+                else if line.hasPrefix("branch ") { branch = String(line.dropFirst("branch ".count)).replacingOccurrences(of: "refs/heads/", with: "") }
+                else if line == "bare" { bare = true }
+                else if line == "detached" { detached = true }
+            }
+            guard let wtPath = path else { continue }
+            let mainFlag = index == 0
+            let stale = !FileManager.default.fileExists(atPath: wtPath)
+            let size = stale || bare ? 0 : directorySize(URL(fileURLWithPath: wtPath))
+            let dirty = stale || bare ? 0 : dirtyFileCount(URL(fileURLWithPath: wtPath))
+            let (date, author, subject) = await lastCommit(cwd: URL(fileURLWithPath: wtPath), sha: head)
+            let shortSHA: String? = detached ? head.map { String($0.prefix(7)) } : nil
+            entries.append(WorktreeEntry(
+                id: wtPath,
+                repoID: repo.id,
+                path: wtPath,
+                branch: branch,
+                detachedSHA: shortSHA,
+                isMainWorktree: mainFlag,
+                isStale: stale,
+                dirtyFileCount: dirty,
+                sizeBytes: size,
+                lastCommitDate: date,
+                lastCommitAuthor: author,
+                lastCommitSubject: subject
+            ))
+        }
+        return entries
+    }
+
+    private func branchCheckoutMap(repo: GitRepoInfo) async throws -> [String: String] {
+        // map of branch name -> worktree path holding it
+        var map: [String: String] = [:]
+        let out = try await runGit(["worktree", "list", "--porcelain"], cwd: URL(fileURLWithPath: repo.path))
+        var currentPath: String? = nil
+        for line in out.split(separator: "\n").map(String.init) {
+            if line.hasPrefix("worktree ") { currentPath = String(line.dropFirst("worktree ".count)) }
+            if line.hasPrefix("branch "), let p = currentPath {
+                map[String(line.dropFirst("branch ".count)).replacingOccurrences(of: "refs/heads/", with: "")] = p
+            }
+        }
+        return map
+    }
+
+    private func dirtyFileCount(_ dir: URL) -> Int {
+        guard let out = try? runGitSync(["status", "--porcelain"], cwd: dir) else { return 0 }
+        return out.split(separator: "\n").filter { !$0.isEmpty }.count
+    }
+
+    private func lastCommit(cwd: URL, sha: String?) async -> (Date?, String?, String?) {
+        // %x09 is a tab, used as a parse-safe separator
+        guard let sha else { return (nil, nil, nil) }
+        guard let out = try? await runGit(["show", "-s", "--format=%cI%x09%an%x09%s", sha], cwd: cwd) else {
+            return (nil, nil, nil)
+        }
+        let parts = out.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t", maxSplits: 2).map(String.init)
+        guard parts.count == 3 else { return (nil, nil, nil) }
+        let date = ISO8601DateFormatter().date(from: parts[0])
+        return (date, parts[1], parts[2])
+    }
+
+    // MARK: - Branches
+
+    func loadBranches(repo: GitRepoInfo) async throws -> [BranchEntry] {
+        guard let defaultBranch = repo.defaultBranch else { return [] }
+        let out = try await runGit(["for-each-ref", "--format=%(refname:short)%09%(objectname)%09%(committerdate:iso8601)%09%(authorname)%09%(contents:subject)", "refs/heads/"], cwd: URL(fileURLWithPath: repo.path))
+        let checkoutMap = try await branchCheckoutMap(repo: repo)
+        var entries: [BranchEntry] = []
+        for line in out.split(separator: "\n").map(String.init) {
+            let parts = line.split(separator: "\t", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 5 else { continue }
+            let name = parts[0]
+            let isDefault = name == defaultBranch
+            let checkedOut = checkoutMap[name] != nil
+            var merged = true
+            var ahead = 0
+            var behind = 0
+            if !isDefault {
+                if let mergedOut = try? await runGit(["branch", "--merged", defaultBranch, "--format", "%(refname:short)"], cwd: URL(fileURLWithPath: repo.path)) {
+                    merged = mergedOut.split(separator: "\n").map(String.init).contains(name)
+                }
+                if let cntOut = try? await runGit(["rev-list", "--left-right", "--count", "\(defaultBranch)...\(name)"], cwd: URL(fileURLWithPath: repo.path)) {
+                    let counts = cntOut.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t").map(String.init)
+                    if counts.count == 2, let l = Int(counts[0].trimmingCharacters(in: .whitespaces)), let r = Int(counts[1].trimmingCharacters(in: .whitespaces)) {
+                        behind = l
+                        ahead = r
+                    }
+                }
+            }
+            let date = ISO8601DateFormatter().date(from: parts[2])
+            entries.append(BranchEntry(
+                id: repo.id + "/" + name,
+                repoID: repo.id,
+                name: name,
+                isDefault: isDefault,
+                isMergedIntoDefault: merged,
+                aheadOfDefault: ahead,
+                behindDefault: behind,
+                checkedOutInWorktree: checkedOut,
+                lastCommitDate: date,
+                lastCommitAuthor: parts[3],
+                lastCommitSubject: parts[4]
+            ))
+        }
+        return entries.sorted { $0.name < $1.name }
+    }
+
+    // MARK: - Mutations (all user-confirmed upstream)
+
+    func removeWorktree(_ entry: WorktreeEntry, force: Bool) async throws {
+        guard !entry.isMainWorktree else { throw GitCleanupError.mainWorktreeProtected }
+        guard !entry.isStale else { throw GitCleanupError.staleEntry(entry.path) }
+        let repo = URL(fileURLWithPath: entry.repoID)
+        do {
+            if force {
+                _ = try await runGit(["worktree", "remove", "--force", entry.path], cwd: repo)
+            } else {
+                _ = try await runGit(["worktree", "remove", entry.path], cwd: repo)
+            }
+        } catch GitCleanupError.gitFailed(let message) where message.contains("dirty") {
+            throw GitCleanupError.dirtyWorktree(entry.path)
+        }
+    }
+
+    func deleteBranch(_ entry: BranchEntry) async throws {
+        guard !entry.isDefault, !entry.checkedOutInWorktree, entry.isMergedIntoDefault else {
+            throw GitCleanupError.branchProtected(entry.name)
+        }
+        // -d only: git refuses unmerged branches, never -D
+        _ = try await runGit(["branch", "-d", entry.name], cwd: URL(fileURLWithPath: entry.repoID))
+    }
+
+    func pruneWorktrees(repo: GitRepoInfo) async throws {
+        _ = try await runGit(["worktree", "prune"], cwd: URL(fileURLWithPath: repo.id))
+    }
+
+    // MARK: - Sizing
+
+    private func directorySize(_ url: URL) -> Int64 {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: url, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles]) else { return 0 }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            if let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+               values.isRegularFile == true {
+                total += Int64(values.fileSize ?? 0)
+            }
+        }
+        return total
+    }
+}

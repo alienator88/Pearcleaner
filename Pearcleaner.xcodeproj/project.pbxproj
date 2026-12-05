@@ -240,6 +240,8 @@
 		C7C693FC2E9D74D50081CF25 /* AppsUpdaterView */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = AppsUpdaterView; sourceTree = "<group>"; };
 		C7E1A5B22F0C3D1100B4A771 /* SpaceLens */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = SpaceLens; sourceTree = "<group>"; };
 		C7E1A5B32F0C3D1200B4A771 /* SpaceLens */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = SpaceLens; sourceTree = "<group>"; };
+		C7AA1B2F2F1A0B1C00DE0001 /* GitCleanup */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = GitCleanup; sourceTree = "<group>"; };
+		C7AA1B2F2F1A0B1C00DE0002 /* GitCleanupView */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = GitCleanupView; sourceTree = "<group>"; };
 		C7TEST0022C00000000000002 /* PearcleanerTests */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (C7TEST00D2C0000000000000D /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = PearcleanerTests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
@@ -318,6 +320,7 @@
 				C783F8FD2E903707003450E7 /* FileSearch */,
 				C783F9492E903B53003450E7 /* PKG */,
 				C71B87562EF49C58009C5B07 /* TCC */,
+				C7AA1B2F2F1A0B1C00DE0001 /* GitCleanup */,
 				C7E1A5B22F0C3D1100B4A771 /* SpaceLens */,
 			);
 			path = Logic;
@@ -408,6 +411,7 @@
 				C7C05FD72E8DA12C006D0476 /* Brew */,
 				C71DC3392EAAAFF000503474 /* Components */,
 				C76073F32E3C1C2C003957A7 /* FilesView */,
+				C7AA1B2F2F1A0B1C00DE0002 /* GitCleanupView */,
 				C74649E62E48000C002D1C63 /* LipoView */,
 				C74649FA2E48076B002D1C63 /* Settings */,
 				C74649EA2E48008A002D1C63 /* ZombieView */,
@@ -481,6 +485,8 @@
 				C7C05FD72E8DA12C006D0476 /* Brew */,
 				C7C693E92E9D73DD0081CF25 /* AppsUpdater */,
 				C7C693FC2E9D74D50081CF25 /* AppsUpdaterView */,
+				C7AA1B2F2F1A0B1C00DE0001 /* GitCleanup */,
+				C7AA1B2F2F1A0B1C00DE0002 /* GitCleanupView */,
 				C7E1A5B22F0C3D1100B4A771 /* SpaceLens */,
 				C7E1A5B32F0C3D1200B4A771 /* SpaceLens */,
 				C75E82DD2E8C58380090C3B1 /* Shared */,

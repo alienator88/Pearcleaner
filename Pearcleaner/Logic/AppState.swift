@@ -692,6 +692,7 @@ enum CurrentPage: Int, CaseIterable, Identifiable {
     case snapshots
     case updater
     case spaceLens
+    case gitCleanup
 
     var id: Int { rawValue }
 
@@ -739,6 +740,8 @@ enum CurrentPage: Int, CaseIterable, Identifiable {
             return (String(localized: "Space Lens"), "chart.pie.fill")
         case .updater:
             return (String(localized: "Updater"), "arrow.down.circle")
+        case .gitCleanup:
+            return (String(localized: "Git Cleanup"), "arrow.triangle.branch")
         }
     }
 
