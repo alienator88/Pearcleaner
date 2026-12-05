@@ -16,11 +16,13 @@ enum HomebrewSearchType: String, CaseIterable {
 enum BrewPackageSortOption: String, CaseIterable {
     case name = "Name"
     case size = "Size"
+    case date = "Install Date"
 
     var systemImage: String {
         switch self {
         case .name: return "list.bullet"
         case .size: return "arrow.up.arrow.down"
+        case .date: return "calendar"
         }
     }
 }
@@ -522,6 +524,15 @@ struct SearchResultRowView: View {
         return result.displayName ?? result.name
     }
 
+    private func getPackageInstalledDate() -> String? {
+        BrowseEngine.packageInstalledDate(
+            name: result.name,
+            isCask: isCask,
+            formulae: brewManager.installedFormulae,
+            casks: brewManager.installedCasks
+        )
+    }
+
     private func getPackageSize() -> String? {
         let shortName = result.name.components(separatedBy: "/").last ?? result.name
 
@@ -760,19 +771,28 @@ struct SearchResultRowView: View {
 
             Spacer()
 
-            // Package size (for installed packages)
+            // Install date and size (for installed packages)
             if isAlreadyInstalled {
-                if let size = getPackageSize() {
-                    Text(size)
-                        .font(.caption)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                } else {
-                    Text("Calculating...")
-                        .font(.caption)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                        .task(id: result.name) {
-                            await calculateSize()
-                        }
+                VStack(alignment: .trailing, spacing: 2) {
+                    if let installedDate = getPackageInstalledDate() {
+                        Label(installedDate, systemImage: "calendar")
+                            .font(.caption)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                            .help("Installed on \(installedDate)")
+                    }
+
+                    if let size = getPackageSize() {
+                        Text(size)
+                            .font(.caption)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    } else {
+                        Text("Calculating...")
+                            .font(.caption)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                            .task(id: result.name) {
+                                await calculateSize()
+                            }
+                    }
                 }
             }
 
@@ -1167,8 +1187,10 @@ struct PackageDetailsDrawer: View {
         Task {
             isLoadingAnalytics = true
             do {
+                // Use short name for API endpoints (strip tap prefix if present)
+                let shortName = package.name.components(separatedBy: "/").last ?? package.name
                 analytics = try await HomebrewController.shared.getAnalytics(
-                    name: package.name,
+                    name: shortName,
                     cask: isCask
                 )
             } catch {
@@ -2720,6 +2742,13 @@ struct InstalledCategoryView: View {
                            brewManager.installedCasks.first(where: { $0.name == pkg2.name })?.sizeBytes ?? 0
                 return size1 > size2
             }
+        case .date:
+            // Newest install first, unknown dates sink to the bottom
+            return BrowseEngine.sortByInstallDate(
+                packages,
+                formulae: brewManager.installedFormulae,
+                casks: brewManager.installedCasks
+            )
         }
     }
 

@@ -15,7 +15,6 @@ struct PearcleanerApp: App {
     //MARK: ObservedObjects
     @ObservedObject var appState = AppState.shared
     @ObservedObject private var permissionManager = PermissionManagerLocal.shared
-    @ObservedObject private var helperToolManager = HelperToolManager.shared
     //MARK: StateObjects
     @StateObject var locations = Locations()
     @StateObject var fsm = FolderSettingsManager.shared
@@ -25,6 +24,8 @@ struct PearcleanerApp: App {
         //MARK: GUI or CLI launch mode.
         handleLaunchMode()
 
+        // Skip disk scans when the process only exists to host XCTest runs
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         //MARK: Initialize password request handler for SUDO_ASKPASS IPC
         _ = PasswordRequestHandler.shared
 
