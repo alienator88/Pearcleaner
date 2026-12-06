@@ -315,6 +315,12 @@ struct GitCleanupView: View {
         let wts = engine.worktrees(for: repo)
         let brs = engine.branches(for: repo).filter { branchFilter.matches($0) }
         let collapsed = collapsedRepos.contains(repo.id)
+        // branch name -> paired removable worktree id, built once per section
+        // instead of scanning the worktree list for every branch row render
+        let pairedIDs: [String: String] = Dictionary(
+            wts.filter { $0.isRemovable }.compactMap { wt in wt.branch.map { ($0, wt.id) } },
+            uniquingKeysWith: { first, _ in first }
+        )
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 if repo.isBare {
@@ -364,7 +370,7 @@ struct GitCleanupView: View {
                         }
                     }
                     ForEach(brs) { entry in
-                        BranchRow(entry: entry, isSelected: selectedBranchIDs.contains(entry.id), hasError: engine.rowErrors[entry.id], selectable: isBranchSelectable(entry), paired: pairedWorktreeID(for: entry) != nil) {
+                        BranchRow(entry: entry, isSelected: selectedBranchIDs.contains(entry.id), hasError: engine.rowErrors[entry.id], selectable: isBranchSelectable(entry), paired: pairedIDs[entry.name] != nil) {
                             if isBranchSelectable(entry) {
                                 handleRowTap(entry.id, repo: repo)
                             }

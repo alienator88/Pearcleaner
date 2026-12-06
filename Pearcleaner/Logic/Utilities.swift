@@ -753,10 +753,15 @@ func sendStopNotificationFW() {
 }
 
 func formatRelativeTime(_ date: Date) -> String {
-    let formatter = RelativeDateTimeFormatter()
-    formatter.unitsStyle = .abbreviated
-    return formatter.localizedString(for: date, relativeTo: Date())
+    // Formatter setup is expensive; rows call this every render
+    return relativeFormatterHolder.formatter.localizedString(for: date, relativeTo: Date())
 }
+
+private final class RelativeFormatterHolder {
+    let formatter = RelativeDateTimeFormatter()
+    init() { formatter.unitsStyle = .abbreviated }
+}
+private let relativeFormatterHolder = RelativeFormatterHolder()
 
 /// Generate system and Pearcleaner environment information string for debugging
 func getSystemDebugString() -> String {
