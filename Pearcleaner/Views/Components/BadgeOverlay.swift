@@ -170,13 +170,14 @@ struct BadgeOverlay: View {
 
         HStack {
             Button {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") {
-                    NSWorkspace.shared.open(url)
+                permissionManager.openSettingsForPermission(.fullDiskAccess)
+                permissionManager.checkPermissions(types: [.fullDiskAccess]) { results in
+                    permissionManager.results = results
                 }
             } label: {
                 HStack {
-                    Image(systemName: "gear")
-                    Text("Open System Settings")
+                    Image(systemName: "person.badge.plus")
+                    Text("Request Again")
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -185,7 +186,7 @@ struct BadgeOverlay: View {
                 .cornerRadius(6)
             }
             .buttonStyle(.plain)
-            .help("Open System Settings to grant permissions")
+            .help("Open Full Disk Access settings to re-add Pearcleaner, then the check runs again")
 
             Button {
                 permissionManager.checkPermissions(types: [.fullDiskAccess]) { results in
