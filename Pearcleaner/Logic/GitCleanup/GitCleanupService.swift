@@ -326,6 +326,14 @@ final class GitCleanupService: GitCleanupServicing {
         guard let defaultBranch = repo.defaultBranch else { return [] }
         let out = try await runGit(["for-each-ref", "--format=%(refname:short)%09%(objectname)%09%(committerdate:iso-strict)%09%(authorname)%09%(contents:subject)%09%(committername)%09%(committeremail)", "refs/heads/"], cwd: URL(fileURLWithPath: repo.path))
         let checkoutMap = try await branchCheckoutMap(repo: repo)
+        // One --merged call per repo instead of one per branch: a repo with
+        // 40 branches spawned 40 identical git processes before
+        let mergedNames: Set<String>
+        if let mergedOut = try? await runGit(["branch", "--merged", defaultBranch, "--format", "%(refname:short)"], cwd: URL(fileURLWithPath: repo.path)) {
+            mergedNames = Set(mergedOut.split(separator: "\n").map(String.init))
+        } else {
+            mergedNames = []
+        }
         var entries: [BranchEntry] = []
         for line in out.split(separator: "\n").map(String.init) {
             let parts = line.split(separator: "\t", maxSplits: 6, omittingEmptySubsequences: false).map(String.init)
@@ -338,9 +346,7 @@ final class GitCleanupService: GitCleanupServicing {
             var ahead = 0
             var behind = 0
             if !isDefault {
-                if let mergedOut = try? await runGit(["branch", "--merged", defaultBranch, "--format", "%(refname:short)"], cwd: URL(fileURLWithPath: repo.path)) {
-                    merged = mergedOut.split(separator: "\n").map(String.init).contains(name)
-                }
+                merged = mergedNames.contains(name)
                 // squash merges put the PR content into the default branch
                 // without making the branch tip an ancestor of it, so
                 // git branch --merged never lists them; git cherry marks each

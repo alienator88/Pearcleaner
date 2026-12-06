@@ -38,13 +38,26 @@ final class GitCleanupEngine: ObservableObject {
             let found = try await service.scanBaseFolder(folder, depth: depth)
             repos = found
             lastScanFolder = folder
+            var wt: [String: [WorktreeEntry]] = [:]
+            var br: [String: [BranchEntry]] = [:]
+            var pendingPublishes = 0
             for (index, repo) in found.enumerated() {
                 scanProgress = String(localized: "Scanning \(String(folder.lastPathComponent))… found \(String(found.count)) repositories, loading \(String(repo.name)) (\(String(index + 1)) of \(String(found.count)))")
                 if let entries = try? await service.loadWorktrees(repo: repo) {
-                    worktrees[repo.id] = entries
+                    wt[repo.id] = entries
+                    pendingPublishes += 1
                 }
                 if let entries = try? await service.loadBranches(repo: repo) {
-                    branches[repo.id] = entries
+                    br[repo.id] = entries
+                    pendingPublishes += 1
+                }
+                // Publishing per repo makes the list re-layout 62 times during
+                // a scan; batching keeps rows appearing progressively at a
+                // fraction of the layout cost
+                if pendingPublishes >= 8 || index == found.count - 1 {
+                    worktrees = wt
+                    branches = br
+                    pendingPublishes = 0
                 }
             }
             scanProgress = nil
