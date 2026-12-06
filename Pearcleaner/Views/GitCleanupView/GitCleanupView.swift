@@ -96,6 +96,7 @@ struct GitCleanupView: View {
             Spacer()
             if !engine.repos.isEmpty {
                 selectButtons
+                collapseAllButton
                 filterMenu
                 sortMenu
                 SortDirectionToggle(direction: $sortDirection)
@@ -133,6 +134,21 @@ struct GitCleanupView: View {
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 10)
+    }
+
+    private var collapseAllButton: some View {
+        let allCollapsed = collapsedRepos.isSuperset(of: engine.repos.map(\.id))
+        let title = allCollapsed ? String(localized: "Expand all") : String(localized: "Collapse all")
+        return Button {
+            if allCollapsed {
+                collapsedRepos.removeAll()
+            } else {
+                collapsedRepos.formUnion(engine.repos.map(\.id))
+            }
+        } label: {
+            Text(title)
+        }
+        .buttonStyle(SimpleButtonStyle(icon: allCollapsed ? "chevron.down" : "chevron.right", label: title, help: String(localized: "Collapses every repository group, or expands them all when already collapsed")))
     }
 
     private var selectButtons: some View {

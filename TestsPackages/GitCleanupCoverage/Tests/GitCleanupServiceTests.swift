@@ -110,6 +110,27 @@ final class GitCleanupServiceTests {
         #expect(!repos.contains { $0.path == resolved(linked) })
     }
 
+    @Test func scanFindsRepoWhenRepoFolderSelectedDirectly() async throws {
+        let repo = try makeFixtureRepo(name: "single-repo")
+
+        // selecting the repo folder itself, not a parent holding repos
+        let repos = try await service.scanBaseFolder(repo, depth: 0)
+
+        #expect(repos.count == 1)
+        #expect(repos.first?.path == resolved(repo))
+    }
+
+    @Test func scanFindsOwningRepoWhenLinkedWorktreeFolderSelectedDirectly() async throws {
+        let repo = try makeFixtureRepo(name: "owner-repo")
+        let linked = try addWorktree(to: repo, name: "wt-linked", branch: "feat/direct")
+
+        // selecting a linked worktree folder resolves to its owning repo
+        let repos = try await service.scanBaseFolder(linked, depth: 0)
+
+        #expect(repos.count == 1)
+        #expect(repos.first?.path == resolved(repo))
+    }
+
     // MARK: - loadWorktrees
 
     @Test func loadWorktreesMainDetachedAndStale() async throws {
@@ -485,9 +506,11 @@ final class GitCleanupServiceTests {
         // .name always sorts ascending name order (the same order the service
         // delivers), so the direction default keeps the old visual result
         #expect(BranchSort.name.sorted(entries).map(\.name) == ["a", "b"])
-        #expect(BranchSort.allCases.map(\.id) == ["name", "lastCommit", "checkout"])
+        #expect(BranchSort.allCases.map(\.id) == ["name", "lastCommit", "checkout", "repoName"])
         #expect(!BranchSort.name.localizedName.isEmpty)
         #expect(!BranchSort.lastCommit.localizedName.isEmpty)
+        #expect(!BranchSort.repoName.localizedName.isEmpty)
+        #expect(BranchSort.repoName.defaultDirection == .ascending)
     }
 
     @Test func branchSortLastCommitDefaultsDescendingAndDeterministic() {
@@ -799,6 +822,15 @@ final class GitCleanupServiceTests {
         let b = GitRepoInfo(id: "/b", path: "/b", name: "bravo", defaultBranch: "main", isBare: false)
         let a = GitRepoInfo(id: "/a", path: "/a", name: "alpha", defaultBranch: "main", isBare: false)
         #expect(BranchSort.name.sortedRepos([b, a], worktrees: [:]) == [a, b])
+    }
+
+    @Test func sortedReposByRepoNameKey() {
+        let b = GitRepoInfo(id: "/b", path: "/b", name: "bravo", defaultBranch: "main", isBare: false)
+        let a = GitRepoInfo(id: "/a", path: "/a", name: "alpha", defaultBranch: "main", isBare: false)
+        // the dedicated repo-name key orders the repo list in both
+        // directions regardless of the branch sort key
+        #expect(BranchSort.repoName.sortedRepos([b, a], worktrees: [:]) == [a, b])
+        #expect(BranchSort.repoName.sortedRepos([b, a], worktrees: [:], direction: .descending) == [b, a])
     }
 
     @Test func sortedReposByLastCommit() {

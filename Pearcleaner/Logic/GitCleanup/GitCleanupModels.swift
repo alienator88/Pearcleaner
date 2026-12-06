@@ -72,11 +72,12 @@ enum BranchSort: String, CaseIterable, Identifiable, Hashable {
     case name
     case lastCommit
     case checkout
+    case repoName
 
     // newest first is the natural default for a date-keyed list
     var defaultDirection: SortDirection {
         switch self {
-        case .name, .checkout: .ascending
+        case .name, .checkout, .repoName: .ascending
         case .lastCommit: .descending
         }
     }
@@ -88,6 +89,7 @@ enum BranchSort: String, CaseIterable, Identifiable, Hashable {
         case .name: String(localized: "Name")
         case .lastCommit: String(localized: "Last commit")
         case .checkout: String(localized: "Main checkout")
+        case .repoName: String(localized: "Repo name")
         }
     }
 
@@ -124,6 +126,9 @@ enum BranchSort: String, CaseIterable, Identifiable, Hashable {
                     }
                     return a.name < b.name
                 }
+        case .repoName:
+            // repo-level key; branch rows keep the plain name order
+            return direction.sorted(entries) { $0.name < $1.name }
         }
     }
 
@@ -161,6 +166,10 @@ enum BranchSort: String, CaseIterable, Identifiable, Hashable {
             }
             return direction.sorted(repos.filter(offDefault)) { $0.name < $1.name }
                 + direction.sorted(repos.filter { !offDefault($0) }) { $0.name < $1.name }
+        case .repoName:
+            // explicit repo-name key for the repo list; branch rows fall
+            // back to name order
+            return direction.sorted(repos) { $0.name < $1.name }
         }
     }
 }

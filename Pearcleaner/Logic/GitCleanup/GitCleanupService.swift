@@ -122,6 +122,35 @@ final class GitCleanupService: GitCleanupServicing {
         guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
             throw GitCleanupError.scanFolderUnreadable(url.lastPathComponent)
         }
+
+        // The selected folder itself is a repo candidate: picking a repo
+        // directory directly must find that repo, not only its children.
+        func addRepoIfPresent(_ dir: URL) {
+            let gitPath = dir.appendingPathComponent(".git")
+            var gitIsDir = false
+            if let val = try? gitPath.resourceValues(forKeys: [.isDirectoryKey]) { gitIsDir = val.isDirectory ?? false }
+            if gitIsDir {
+                if let repo = describeRepo(at: dir), !seen.contains(repo.id) {
+                    seen.insert(repo.id)
+                    repos.append(repo)
+                }
+                return
+            }
+            // a .git file marks a linked worktree; resolve its owning repo
+            // so selecting the worktree folder directly still finds the repo
+            guard fm.fileExists(atPath: gitPath.path),
+                  let out = try? runGitSync(["rev-parse", "--git-common-dir"], cwd: dir) else { return }
+            let commonDir = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !commonDir.isEmpty else { return }
+            let commonURL = commonDir.hasPrefix("/")
+                ? URL(fileURLWithPath: commonDir)
+                : dir.appendingPathComponent(commonDir).standardizedFileURL
+            let root = commonURL.deletingLastPathComponent()
+            guard let repo = describeRepo(at: root), !seen.contains(repo.id) else { return }
+            seen.insert(repo.id)
+            repos.append(repo)
+        }
+
         func walk(_ dir: URL, level: Int) {
             guard level <= depth else { return }
             var children: [URL] = []
@@ -158,6 +187,7 @@ final class GitCleanupService: GitCleanupServicing {
                 walk(child, level: level + 1)
             }
         }
+        addRepoIfPresent(url)
         walk(url, level: 0)
         return repos.sorted { $0.path < $1.path }
     }
