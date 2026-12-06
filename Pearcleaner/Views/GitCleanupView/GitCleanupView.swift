@@ -515,9 +515,17 @@ struct WorktreeRow: View {
                 .onTapGesture { onToggle() }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Image(systemName: "folder")
-                        .font(.caption)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    ZStack {
+                        Image(systemName: "folder")
+                            .font(.caption)
+                            .foregroundStyle(entry.isMainWorktree ? ThemeColors.shared(for: colorScheme).accent : ThemeColors.shared(for: colorScheme).secondaryText)
+                        if !entry.isMainWorktree {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.system(size: 6))
+                                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                                .offset(x: 1, y: -2)
+                        }
+                    }
                     Text(entry.path)
                         .font(.callout)
                         .lineLimit(1)
