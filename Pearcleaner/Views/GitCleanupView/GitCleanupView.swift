@@ -463,9 +463,7 @@ struct GitCleanupView: View {
                             if pair.wt.isRemovable {
                                 handleRowTap(pair.wt.id, repo: repo)
                             } else if pair.wt.isStale {
-                                // stale folders cannot be removed (nothing on
-                                // disk), but the row still selects the repo
-                                // for pruning so the click is not a dead spot
+                                // stale rows select the repo for pruning, not the worktree
                                 if selectedStaleRepoIDs.contains(repo.id) {
                                     selectedStaleRepoIDs.remove(repo.id)
                                 } else {

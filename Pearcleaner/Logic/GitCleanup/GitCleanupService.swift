@@ -197,10 +197,8 @@ final class GitCleanupService: GitCleanupServicing {
         if let out = try? runGitSync(["rev-parse", "--is-bare-repository"], cwd: dir) {
             isBare = out.trimmingCharacters(in: .whitespacesAndNewlines) == "true"
         }
-        // default branch must be the repo's real trunk, not whatever the
-        // main checkout happens to sit on: HEAD as the source would label
-        // the checked-out branch "default" and hide the return-to-default
-        // action exactly when it is needed
+        // HEAD would report the checked-out branch, not the trunk, hiding
+        // the return-to-default action exactly when it is needed
         let defaultBranch = defaultBranchName(repoID: dir.path)
         // git resolves /var to /private/var etc, so normalize the repo root
         // the same way git reports worktree paths
