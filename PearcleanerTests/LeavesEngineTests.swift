@@ -111,28 +111,28 @@ final class LeavesEngineTests: XCTestCase {
         XCTAssertEqual(sorted.first?.name, "bash")
     }
 
-    func testSortByDateNewestFirstUnknownsLast() {
+    func testSortByDateOldestFirstUnknownsLast() {
         let now = Date()
         let leaves = [
             makePackage("old", installedOn: now.addingTimeInterval(-1000)),
             makePackage("none"),
             makePackage("new", installedOn: now)
         ]
-        let sorted = LeavesEngine.sort(leaves, by: .date)
-        XCTAssertEqual(sorted.map(\.name), ["new", "old", "none"])
+        XCTAssertEqual(LeavesEngine.sort(leaves, by: .date).map(\.name), ["old", "new", "none"])
+        XCTAssertEqual(LeavesEngine.sort(leaves, by: .date, direction: .descending).map(\.name), ["new", "old", "none"])
     }
 
     func testSortByDateBothUnknownFallsBackToName() {
         let leaves = [makePackage("zzz"), makePackage("aaa")]
-        let sorted = LeavesEngine.sort(leaves, by: .date)
-        XCTAssertEqual(sorted.map(\.name), ["aaa", "zzz"])
+        XCTAssertEqual(LeavesEngine.sort(leaves, by: .date).map(\.name), ["aaa", "zzz"])
+        XCTAssertEqual(LeavesEngine.sort(leaves, by: .date, direction: .descending).map(\.name), ["aaa", "zzz"])
     }
 
-    func testSortBySizeDescending() {
+    func testSortBySize() {
         var a = makePackage("small"); a.sizeBytes = 10
         var b = makePackage("big"); b.sizeBytes = 9000
-        let sorted = LeavesEngine.sort([a, b], by: .size)
-        XCTAssertEqual(sorted.map(\.name), ["big", "small"])
+        XCTAssertEqual(LeavesEngine.sort([a, b], by: .size).map(\.name), ["small", "big"])
+        XCTAssertEqual(LeavesEngine.sort([a, b], by: .size, direction: .descending).map(\.name), ["big", "small"])
     }
 
     // MARK: - resultsCount

@@ -23,6 +23,8 @@ swiftc -typecheck \
   -plugin-path "$PWD/Vendor/SwiftMacroPlugins" \
   -I "$ALIN_BUILD" \
   Pearcleaner/Logic/GitCleanup/*.swift \
+  Pearcleaner/Logic/SortDirection.swift \
+  Pearcleaner/Style/SortDirectionToggle.swift \
   Pearcleaner/Views/GitCleanupView/*.swift \
   Pearcleaner/Style/Theme.swift \
   Pearcleaner/Style/PearGroupBox.swift \

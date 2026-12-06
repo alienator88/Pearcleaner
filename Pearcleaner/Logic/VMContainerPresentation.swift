@@ -9,6 +9,12 @@
 //
 
 import Foundation
+#if canImport(GitCleanupCoverage)
+// The SPM coverage package pulls SortDirection from the GitCleanup target
+// (SPM forbids one source file in two path:"." targets); the app target
+// compiles this file directly alongside Logic/SortDirection.swift.
+@testable import GitCleanupCoverage
+#endif
 
 /// Sort options shared by the development path list and the VM/container
 /// sections that stream into the same list.
@@ -33,6 +39,16 @@ enum DevSortOption: String, CaseIterable {
         case .size: return "number"
         case .age: return "clock"
         case .folder: return "folder"
+        }
+    }
+
+    /// Direction each key showed before the direction toggle existed:
+    /// name/folder were A-to-Z, size was biggest-first, age was oldest-first
+    /// (entity rows carry no dates, so they fall back to name order).
+    var defaultDirection: SortDirection {
+        switch self {
+        case .name, .age, .folder: .ascending
+        case .size: .descending
         }
     }
 }
@@ -168,17 +184,23 @@ enum VMContainerPresentation {
             : "\(group.tool) (\(group.backend))"
     }
 
-    /// Row order inside one group: size descending (ties by name), any
-    /// other option falls back to name order since items carry no dates
-    /// or folders.
-    static func sortedItems(_ items: [VMContainerGroup.Item], by sortOption: DevSortOption) -> [VMContainerGroup.Item] {
+    /// Row order inside one group. Size follows the direction; ties keep
+    /// name ascending in both directions. Any other option falls back to
+    /// name order since items carry no dates or folders.
+    static func sortedItems(
+        _ items: [VMContainerGroup.Item],
+        by sortOption: DevSortOption,
+        direction: SortDirection = .ascending
+    ) -> [VMContainerGroup.Item] {
         items.sorted { left, right in
             switch sortOption {
             case .size:
-                if left.sizeBytes != right.sizeBytes { return left.sizeBytes > right.sizeBytes }
+                if left.sizeBytes != right.sizeBytes {
+                    return direction.applied(to: left.sizeBytes < right.sizeBytes)
+                }
                 return left.name.localizedCaseInsensitiveCompare(right.name) == .orderedAscending
             case .name, .age, .folder:
-                return left.name.localizedCaseInsensitiveCompare(right.name) == .orderedAscending
+                return direction.applied(to: left.name.localizedCaseInsensitiveCompare(right.name) == .orderedAscending)
             }
         }
     }

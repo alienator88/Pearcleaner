@@ -15,6 +15,7 @@ let package = Package(
     targets: [
         .target(
             name: "VMContainerCoverage",
+            dependencies: ["GitCleanupCoverage"],
             path: ".",
             exclude: [
                 "Pearcleaner/Resources",
@@ -84,7 +85,7 @@ let package = Package(
             name: "VMContainerCoverageTests",
             dependencies: ["VMContainerCoverage"],
             path: "TestsPackages/VMContainerCoverage/Tests",
-            exclude: ["DevEnvProcessTests.swift", "DevPathCatalogTests.swift", "VMContainerHelperTests.swift", "VMContainerPresentationTests.swift", "VMContainerScannerTests.swift"]
+            exclude: ["DevEnvProcessTests.swift", "DevPathCatalogTests.swift", "VMContainerHelperTests.swift", "VMContainerScannerTests.swift"]
         ),
         .target(
             name: "SpaceLensCoverage",
@@ -227,6 +228,7 @@ let package = Package(
                 "Shared/UserProcessEnvironment.swift"
             ],
             sources: [
+                "Pearcleaner/Logic/SortDirection.swift",
                 "Pearcleaner/Logic/GitCleanup/GitCleanupModels.swift",
                 "Pearcleaner/Logic/GitCleanup/GitCleanupService.swift"
             ]

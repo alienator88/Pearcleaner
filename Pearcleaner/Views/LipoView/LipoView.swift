@@ -20,6 +20,9 @@ struct LipoView: View {
     @State private var totalSpaceSaved: UInt64 = 0
     @State private var infoSidebar: Bool = false
     @State private var selectedSort: LipoSortOption = .name
+    // Key change resets it to the key's defaultDirection, the fixed order
+    // that key showed before the toggle existed.
+    @State private var sortDirection: SortDirection = .ascending
     @State private var searchText: String = ""
     @State private var lastRefreshDate: Date?
     @State private var isRefreshing: Bool = false
@@ -44,6 +47,15 @@ struct LipoView: View {
             case .name: return "list.bullet"
             case .savings: return "arrow.down.circle"
             case .binary: return "doc.circle"
+            }
+        }
+
+        /// Direction each key showed before the direction toggle existed:
+        /// name was A-to-Z, savings and bundle size were biggest first.
+        var defaultDirection: SortDirection {
+            switch self {
+            case .name: .ascending
+            case .savings, .binary: .descending
             }
         }
     }
@@ -109,20 +121,23 @@ struct LipoView: View {
             }
         }
 
-        // Apply sorting
+        // Direction applies only to the primary key; unknown savings sink
+        // in both directions.
         return result.sorted { app1, app2 in
             switch selectedSort {
             case .name:
                 return app1.appName.localizedCaseInsensitiveCompare(app2.appName)
                     == .orderedAscending
             case .savings:
-                let savings1 = knownSavings(for: app1) ?? 0
-                let savings2 = knownSavings(for: app2) ?? 0
-                return savings1 > savings2  // Descending order for savings
+                switch (knownSavings(for: app1), knownSavings(for: app2)) {
+                case let (s1?, s2?): return sortDirection.applied(to: s1 < s2)
+                case (_?, nil): return true
+                default: return false
+                }
             case .binary:
                 let bundle1 = UInt64(app1.bundleSize)
                 let bundle2 = UInt64(app2.bundleSize)
-                return bundle1 > bundle2  // Descending order for bundle size
+                return sortDirection.applied(to: bundle1 < bundle2)
             }
         }
     }
@@ -393,6 +408,11 @@ struct LipoView: View {
                 }
                 .labelStyle(.titleAndIcon)
                 .menuIndicator(.hidden)
+
+                SortDirectionToggle(direction: $sortDirection)
+                    .onChange(of: selectedSort) { newSort in
+                        sortDirection = newSort.defaultDirection
+                    }
 
                 Button {
                     refreshList()

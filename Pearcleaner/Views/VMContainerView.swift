@@ -18,6 +18,7 @@ struct VMContainerGroupContentView: View {
     @Environment(\.colorScheme) var colorScheme
     let group: VMContainerGroup
     let sortOption: DevSortOption
+    let sortDirection: SortDirection
     let onItemDeleted: () -> Void
 
     var body: some View {
@@ -31,7 +32,8 @@ struct VMContainerGroupContentView: View {
             }
 
             ForEach(VMContainerGroup.Section.allCases) { section in
-                let sectionItems = VMContainerPresentation.sortedItems(group.items.filter { $0.kind == section }, by: sortOption)
+                let sectionItems = VMContainerPresentation.sortedItems(
+                    group.items.filter { $0.kind == section }, by: sortOption, direction: sortDirection)
                 if !sectionItems.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(section.rawValue)

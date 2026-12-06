@@ -799,6 +799,10 @@ struct SimpleSearchStyleSidebar: TextFieldStyle {
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
     @AppStorage("settings.general.selectedSortAppsList") var selectedSortOption: SortOption =
         .alphabetical
+    // Same UserDefaults key as AppSearchView.sortDirection, so the toggle here
+    // and the comparator there stay in lockstep without extra plumbing.
+    @AppStorage("settings.general.sortDirectionAppsList") private var sortDirection: SortDirection =
+        .ascending
     @AppStorage("settings.interface.multiSelect") private var multiSelect: Bool = false
     @AppStorage("settings.general.sidebarWidth") private var sidebarWidth: Double = 265
 
@@ -892,6 +896,11 @@ struct SimpleSearchStyleSidebar: TextFieldStyle {
                 .menuStyle(BorderlessButtonMenuStyle())
                 .menuIndicator(.hidden)
                 .frame(width: 16)
+
+                if menu {
+                    SortDirectionToggle(direction: $sortDirection)
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                }
             }
 
 

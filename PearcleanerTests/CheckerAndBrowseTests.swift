@@ -255,7 +255,12 @@ final class CheckerAndBrowseTests: XCTestCase {
         let packages = [searchResult("old"), searchResult("new"), searchResult("nodate")]
 
         let sorted = BrowseEngine.sortByInstallDate(packages, formulae: formulae, casks: [])
-        XCTAssertEqual(sorted.map(\.name), ["new", "old", "nodate"])
+        // The comparator is ascending (oldest first); unknown dates sink
+        // in both directions.
+        XCTAssertEqual(sorted.map(\.name), ["old", "new", "nodate"])
+
+        let descending = BrowseEngine.sortByInstallDate(packages, formulae: formulae, casks: [], direction: .descending)
+        XCTAssertEqual(descending.map(\.name), ["new", "old", "nodate"])
     }
 
     func testSortByInstallDateBothUnknownFallsBackToSortKey() {
@@ -274,7 +279,8 @@ final class CheckerAndBrowseTests: XCTestCase {
         }
 
         let packages = [searchResult("zzz"), searchResult("aaa")]
-        let sorted = BrowseEngine.sortByInstallDate(packages, formulae: [], casks: [])
-        XCTAssertEqual(sorted.map(\.name), ["aaa", "zzz"])
+        XCTAssertEqual(BrowseEngine.sortByInstallDate(packages, formulae: [], casks: []).map(\.name), ["aaa", "zzz"])
+        // sortKey tiebreak holds in both directions
+        XCTAssertEqual(BrowseEngine.sortByInstallDate(packages, formulae: [], casks: [], direction: .descending).map(\.name), ["aaa", "zzz"])
     }
 }

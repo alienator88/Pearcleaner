@@ -73,6 +73,14 @@ enum BranchSort: String, CaseIterable, Identifiable, Hashable {
     case lastCommit
     case checkout
 
+    // newest first is the natural default for a date-keyed list
+    var defaultDirection: SortDirection {
+        switch self {
+        case .name, .checkout: .ascending
+        case .lastCommit: .descending
+        }
+    }
+
     var id: String { rawValue }
 
     var localizedName: String {
@@ -83,62 +91,76 @@ enum BranchSort: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    func sorted(_ entries: [BranchEntry], checkoutBranch: String? = nil) -> [BranchEntry] {
+    // direction defaults to ascending so existing callers keep their order;
+    // pinned rows (default branch, checkout segment heads) stay pinned in
+    // every direction: flipping direction reorders the sortable mass, it
+    // must not demote the row the user's eye is anchored on
+    func sorted(_ entries: [BranchEntry], checkoutBranch: String? = nil, direction: SortDirection = .ascending) -> [BranchEntry] {
         switch self {
         case .name:
-            // already alphabetical from the service
-            return entries
+            // service already delivers ascending name order; the direction
+            // re-sort is what makes descending actually flip it
+            return direction.sorted(entries) { $0.name < $1.name }
         case .checkout:
-            // branch checked out in the main folder first, then the default
-            // branch, then the rest in name order
+            // segment order is fixed (checked-out branch, then default, then
+            // the rest); the direction only turns each segment's name ordering
             return entries.filter { $0.name == checkoutBranch }
                 + entries.filter { $0.name != checkoutBranch && $0.isDefault }
-                + entries.filter { $0.name != checkoutBranch && !$0.isDefault }.sorted { $0.name < $1.name }
+                + direction.sorted(entries.filter { $0.name != checkoutBranch && !$0.isDefault }) { $0.name < $1.name }
         case .lastCommit:
-            return entries.sorted { a, b in
-                if a.isDefault != b.isDefault { return a.isDefault }
-                switch (a.lastCommitDate, b.lastCommitDate) {
-                case let (da?, db?):
-                    if da != db { return da > db }
-                case (nil, nil): break
-                case (nil, _): return false
-                default: return true
+            // default branch pinned first, the rest ordered by date with the
+            // direction applied. Ascending = oldest first, descending = newest
+            // first. Nil dates sink and the name tiebreak stays ascending in
+            // both directions
+            let rest = entries.filter { !$0.isDefault }
+            return entries.filter { $0.isDefault }
+                + rest.sorted { a, b in
+                    switch (a.lastCommitDate, b.lastCommitDate) {
+                    case let (da?, db?):
+                        if da != db { return direction.applied(to: da < db) }
+                    case (_?, nil): return true
+                    case (nil, _?): return false
+                    default: break
+                    }
+                    return a.name < b.name
                 }
-                return a.name < b.name
-            }
         }
     }
 
     // Same order applied to the repo list itself. .lastCommit uses the
     // newest commit across the repo's worktrees, .checkout pulls repos whose
     // main checkout left the default branch to the top.
-    func sortedRepos(_ repos: [GitRepoInfo], worktrees: [String: [WorktreeEntry]]) -> [GitRepoInfo] {
+    func sortedRepos(_ repos: [GitRepoInfo], worktrees: [String: [WorktreeEntry]], direction: SortDirection = .ascending) -> [GitRepoInfo] {
         func mainBranch(_ repo: GitRepoInfo) -> String? {
             worktrees[repo.id]?.first { $0.isMainWorktree }?.branch
         }
         switch self {
         case .name:
-            return repos.sorted { $0.name < $1.name }
+            return direction.sorted(repos) { $0.name < $1.name }
         case .lastCommit:
+            // newest-across-worktrees primary with the direction applied;
+            // nil dates sink, name tiebreak ascending in both directions
             return repos.sorted { a, b in
                 let da = worktrees[a.id]?.compactMap { $0.lastCommitDate }.max()
                 let db = worktrees[b.id]?.compactMap { $0.lastCommitDate }.max()
                 switch (da, db) {
                 case let (x?, y?):
-                    if x != y { return x > y }
-                case (nil, nil): break
-                case (nil, _): return false
-                default: return true
+                    if x != y { return direction.applied(to: x < y) }
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: break
                 }
                 return a.name < b.name
             }
         case .checkout:
+            // off-default group stays first regardless of direction; the
+            // direction only flips name order inside each group
             let offDefault: (GitRepoInfo) -> Bool = { repo in
                 guard let def = repo.defaultBranch else { return false }
                 return mainBranch(repo) != def
             }
-            return repos.filter(offDefault).sorted { $0.name < $1.name }
-                + repos.filter { !offDefault($0) }.sorted { $0.name < $1.name }
+            return direction.sorted(repos.filter(offDefault)) { $0.name < $1.name }
+                + direction.sorted(repos.filter { !offDefault($0) }) { $0.name < $1.name }
         }
     }
 }

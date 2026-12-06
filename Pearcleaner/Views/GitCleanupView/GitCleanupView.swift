@@ -27,6 +27,8 @@ struct GitCleanupView: View {
     @State private var allowUnmergedDelete = false
     @State private var branchFilter: BranchFilter = .all
     @State private var branchSort: BranchSort = .name
+    @State private var sortDirection: SortDirection = .ascending
+    @State private var pendingRepoRemoval: GitRepoInfo?
     @State private var pairedWorktreeIDs: Set<String> = []
     @State private var lastSelectedRowID: String? = nil
     @State private var showError = false
@@ -53,6 +55,7 @@ struct GitCleanupView: View {
         .sheet(isPresented: $showBranchConfirm) { branchConfirmSheet }
         .sheet(isPresented: $showPruneConfirm) { pruneConfirmSheet }
         .sheet(item: $pendingReturnEntry) { returnConfirmSheet($0) }
+        .sheet(item: $pendingRepoRemoval) { removeRepoConfirmSheet($0) }
         .alert(String(localized: "Error"), isPresented: $showError) {
             Button(String(localized: "OK"), role: .cancel) {}
         } message: {
@@ -95,6 +98,9 @@ struct GitCleanupView: View {
                 selectButtons
                 filterMenu
                 sortMenu
+                SortDirectionToggle(direction: $sortDirection)
+                    .disabled(engine.repos.isEmpty)
+                    .help(String(localized: "Switches between ascending and descending order for the current sort key"))
             }
             if !engine.repos.isEmpty {
                 Toggle(String(localized: "Allow deleting unmerged branches"), isOn: $allowUnmergedDelete)
@@ -189,6 +195,7 @@ struct GitCleanupView: View {
         }
         .fixedSize()
         .disabled(engine.repos.isEmpty)
+        .onChange(of: branchSort) { sortDirection = $0.defaultDirection }
     }
 
     private func isBranchSelectable(_ entry: BranchEntry) -> Bool {
@@ -227,7 +234,7 @@ struct GitCleanupView: View {
         // the range are skipped, not selected.
         let wt = engine.worktrees(for: repo).filter { $0.isRemovable }.map { $0.id }
         let checkoutBranch = engine.worktrees(for: repo).first { $0.isMainWorktree }?.branch
-        let br = branchSort.sorted(engine.branches(for: repo).filter { branchFilter.matches($0) && isBranchSelectable($0) }, checkoutBranch: checkoutBranch).map { $0.id }
+        let br = branchSort.sorted(engine.branches(for: repo).filter { branchFilter.matches($0) && isBranchSelectable($0) }, checkoutBranch: checkoutBranch, direction: sortDirection).map { $0.id }
         return wt + br
     }
 
@@ -318,7 +325,8 @@ struct GitCleanupView: View {
                 let wtByRepo = Dictionary(engine.repos.map { ($0.id, engine.worktrees(for: $0)) }, uniquingKeysWith: { a, _ in a })
                 let visibleRepos = branchSort.sortedRepos(
                     engine.repos.filter { branchFilter.matchesRepo($0, mainWorktree: wtByRepo[$0.id]?.first { $0.isMainWorktree }) },
-                    worktrees: wtByRepo
+                    worktrees: wtByRepo,
+                    direction: sortDirection
                 )
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(visibleRepos) { repo in
@@ -344,7 +352,7 @@ struct GitCleanupView: View {
     private func repoSection(_ repo: GitRepoInfo) -> some View {
         let wts = engine.worktrees(for: repo)
         let mainBranch = wts.first { $0.isMainWorktree }?.branch
-        let brs = branchSort.sorted(engine.branches(for: repo).filter { branchFilter.matches($0) }, checkoutBranch: mainBranch)
+        let brs = branchSort.sorted(engine.branches(for: repo).filter { branchFilter.matches($0) }, checkoutBranch: mainBranch, direction: sortDirection)
         let collapsed = collapsedRepos.contains(repo.id)
         // branch name -> paired removable worktree id, built once per section
         // instead of scanning the worktree list for every branch row render
@@ -389,6 +397,7 @@ struct GitCleanupView: View {
                 .font(.caption)
                 .disabled(wts.filter { $0.isRemovable }.isEmpty)
             }
+            .contextMenu { repoContextMenu(repo, mainWorktree: wts.first { $0.isMainWorktree }) }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             if !collapsed {
@@ -540,6 +549,77 @@ struct GitCleanupView: View {
               let defaultBranch = repo.defaultBranch,
               entry.branch != defaultBranch else { return nil }
         return { pendingReturnEntry = entry }
+    }
+
+    // MARK: - Repo context menu
+
+    @ViewBuilder
+    private func repoContextMenu(_ repo: GitRepoInfo, mainWorktree: WorktreeEntry?) -> some View {
+        Button {
+            Task { await engine.refresh(repo: repo) }
+        } label: {
+            Label(String(localized: "Refresh"), systemImage: "arrow.clockwise")
+        }
+        .disabled(engine.isOperating || engine.isScanning)
+        Button {
+            // repo.path is always the owning root, also for repos discovered
+            // through a linked worktree; revealing it shows the .git folder's
+            // parent, which is what "the repository" means on disk
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: repo.path)])
+        } label: {
+            Label(String(localized: "Reveal in Finder"), systemImage: "folder")
+        }
+        Button {
+            pendingRepoRemoval = repo
+        } label: {
+            Label(String(localized: "Remove repository completely…"), systemImage: "trash")
+        }
+        .disabled(engine.isOperating)
+        // same guard as the row-level Return button: only offer the switch
+        // when the main checkout actually sits somewhere else
+        if let mainWorktree,
+           let defaultBranch = repo.defaultBranch,
+           mainWorktree.branch != defaultBranch {
+            Button {
+                pendingReturnEntry = mainWorktree
+            } label: {
+                Label(String(localized: "Return main checkout to default branch"), systemImage: "arrow.uturn.backward")
+            }
+            .disabled(engine.isOperating)
+        }
+    }
+
+    private func removeRepoConfirmSheet(_ repo: GitRepoInfo) -> some View {
+        StandardSheetView(
+            title: String(localized: "Remove \(String(repo.name)) completely?"),
+            width: 480,
+            height: 360,
+            onClose: { pendingRepoRemoval = nil }
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(String(localized: "The entire repository folder moves to the Trash: the main checkout, every linked worktree, all branches, history and stashes."))
+                    .font(.callout)
+                Text(repo.path)
+                    .font(.caption)
+                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                Text(String(localized: "This cannot be undone from Pearcleaner, only by restoring the folders from the Trash."))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        } actionButtons: {
+            HStack {
+                Button(String(localized: "Cancel")) { pendingRepoRemoval = nil }
+                Button(String(localized: "Move to Trash"), role: .destructive) {
+                    pendingRepoRemoval = nil
+                    Task {
+                        await engine.removeRepository(repo)
+                    }
+                }
+                .disabled(engine.isOperating)
+            }
+        }
     }
 
     private func returnConfirmSheet(_ entry: WorktreeEntry) -> some View {
