@@ -483,7 +483,9 @@ final class GitCleanupServiceTests {
             entry("b", lastCommitDate: Date(timeIntervalSince1970: 3)),
             entry("a", lastCommitDate: Date(timeIntervalSince1970: 1)),
         ]
-        #expect(BranchSort.name.sorted(entries).map(\.name) == ["b", "a"])
+        // .name always sorts ascending name order (the same order the service
+        // delivers), so the direction default keeps the old visual result
+        #expect(BranchSort.name.sorted(entries).map(\.name) == ["a", "b"])
         #expect(BranchSort.allCases.map(\.id) == ["name", "lastCommit", "checkout"])
         #expect(!BranchSort.name.localizedName.isEmpty)
         #expect(!BranchSort.lastCommit.localizedName.isEmpty)
@@ -502,7 +504,27 @@ final class GitCleanupServiceTests {
             entry("newest", lastCommitDate: d2),
             entry("also-fresh", lastCommitDate: d3),
         ]
-        #expect(BranchSort.lastCommit.sorted(entries).map(\.name) == ["main", "also-fresh", "fresh", "newest", "old", "nil-a", "nil-b"])
+        // lastCommit defaults to descending (newest first), the app-wide
+        // date-key convention; nils sink in both directions, name tiebreak
+        // ascending among equal dates
+        #expect(BranchSort.lastCommit.defaultDirection == .descending)
+        #expect(BranchSort.name.defaultDirection == .ascending)
+        #expect(BranchSort.checkout.defaultDirection == .ascending)
+        #expect(BranchSort.lastCommit.sorted(entries, direction: .descending).map(\.name) == ["main", "also-fresh", "fresh", "newest", "old", "nil-a", "nil-b"])
+        #expect(BranchSort.lastCommit.sorted(entries, direction: .ascending).map(\.name) == ["main", "old", "newest", "also-fresh", "fresh", "nil-a", "nil-b"])
+    }
+
+    @Test func branchSortLastCommitPinsNilDatesAtBottomInBothDirections() {
+        let d1 = Date(timeIntervalSince1970: 100)
+        let d2 = Date(timeIntervalSince1970: 200)
+        let entries = [
+            entry("nil-a", lastCommitDate: nil),
+            entry("new", lastCommitDate: d2),
+            entry("nil-b", lastCommitDate: nil),
+            entry("old", lastCommitDate: d1),
+        ]
+        #expect(BranchSort.lastCommit.sorted(entries, direction: .ascending).map(\.name) == ["old", "new", "nil-a", "nil-b"])
+        #expect(BranchSort.lastCommit.sorted(entries, direction: .descending).map(\.name) == ["new", "old", "nil-a", "nil-b"])
     }
 
     @Test func branchSortAppliesToServiceLoadedEntries() async throws {
@@ -530,10 +552,84 @@ final class GitCleanupServiceTests {
         #expect(BranchSort.checkout.sorted(entries, checkoutBranch: "feature").map(\.name) == ["feature", "main", "alpha"])
         // nil checkoutBranch: no pinned row, default first then name order
         #expect(BranchSort.checkout.sorted(entries).map(\.name) == ["main", "alpha", "feature"])
-        // name and lastCommit ignore checkoutBranch
-        #expect(BranchSort.name.sorted(entries, checkoutBranch: "feature").map(\.name) == entries.map(\.name))
+        // name sorts ascending regardless of checkoutBranch
+        #expect(BranchSort.name.sorted(entries, checkoutBranch: "feature").map(\.name) == ["alpha", "feature", "main"])
         #expect(BranchSort.lastCommit.sorted(entries, checkoutBranch: "feature").map(\.name) == ["main", "alpha", "feature"])
         #expect(!BranchSort.checkout.localizedName.isEmpty)
+    }
+
+    // MARK: - BranchSort direction
+
+    @Test func branchSortDirectionFlipsNameOrder() {
+        let entries = [
+            entry("b", lastCommitDate: nil),
+            entry("c", lastCommitDate: nil),
+            entry("a", lastCommitDate: nil),
+        ]
+        #expect(BranchSort.name.sorted(entries, direction: .ascending).map(\.name) == ["a", "b", "c"])
+        #expect(BranchSort.name.sorted(entries, direction: .descending).map(\.name) == ["c", "b", "a"])
+    }
+
+    @Test func branchSortDirectionFlipsLastCommitButKeepsDefaultPinned() {
+        let d1 = Date(timeIntervalSince1970: 100)
+        let d2 = Date(timeIntervalSince1970: 200)
+        let entries = [
+            entry("old", lastCommitDate: d1),
+            entry("main", isDefault: true, lastCommitDate: d1),
+            entry("new", lastCommitDate: d2),
+        ]
+        // ascending = oldest first, descending = newest first; default
+        // stays pinned in both directions
+        #expect(BranchSort.lastCommit.sorted(entries, direction: .ascending).map(\.name) == ["main", "old", "new"])
+        #expect(BranchSort.lastCommit.sorted(entries, direction: .descending).map(\.name) == ["main", "new", "old"])
+    }
+
+    @Test func branchSortDirectionKeepsCheckoutSegmentsPinned() {
+        let entries = [
+            entry("main", isDefault: true, lastCommitDate: nil),
+            entry("feature", lastCommitDate: nil),
+            entry("alpha", lastCommitDate: nil),
+        ]
+        // segment order (checked-out branch, default, rest) is direction-
+        // independent; only the name order inside the rest flips
+        #expect(BranchSort.checkout.sorted(entries, checkoutBranch: "feature", direction: .descending).map(\.name) == ["feature", "main", "alpha"])
+        let more = [
+            entry("main", isDefault: true, lastCommitDate: nil),
+            entry("zz", lastCommitDate: nil),
+            entry("aa", lastCommitDate: nil),
+        ]
+        #expect(BranchSort.checkout.sorted(more, checkoutBranch: nil, direction: .ascending).map(\.name) == ["main", "aa", "zz"])
+        #expect(BranchSort.checkout.sorted(more, checkoutBranch: nil, direction: .descending).map(\.name) == ["main", "zz", "aa"])
+    }
+
+    @Test func sortedReposDirectionFlipsNameAndLastCommit() {
+        let a = GitRepoInfo(id: "/a", path: "/a", name: "alpha", defaultBranch: "main", isBare: false)
+        let b = GitRepoInfo(id: "/b", path: "/b", name: "bravo", defaultBranch: "main", isBare: false)
+        #expect(BranchSort.name.sortedRepos([b, a], worktrees: [:], direction: .ascending).map(\.name) == ["alpha", "bravo"])
+        #expect(BranchSort.name.sortedRepos([b, a], worktrees: [:], direction: .descending).map(\.name) == ["bravo", "alpha"])
+
+        let older = GitRepoInfo(id: "/older", path: "/older", name: "older", defaultBranch: "main", isBare: false)
+        let newer = GitRepoInfo(id: "/newer", path: "/newer", name: "newer", defaultBranch: "main", isBare: false)
+        let worktrees: [String: [WorktreeEntry]] = [
+            "/older": [wt(branch: "main", repoID: "/older", date: Date(timeIntervalSince1970: 100))],
+            "/newer": [wt(branch: "main", repoID: "/newer", date: Date(timeIntervalSince1970: 200))],
+        ]
+        // same convention as the branch list: ascending = oldest first,
+        // descending = newest first
+        #expect(BranchSort.lastCommit.sortedRepos([older, newer], worktrees: worktrees, direction: .ascending).map(\.name) == ["older", "newer"])
+        #expect(BranchSort.lastCommit.sortedRepos([older, newer], worktrees: worktrees, direction: .descending).map(\.name) == ["newer", "older"])
+    }
+
+    @Test func sortedReposDirectionKeepsOffDefaultGroupFirst() {
+        let onMain = GitRepoInfo(id: "/onmain", path: "/onmain", name: "a-on-main", defaultBranch: "main", isBare: false)
+        let off = GitRepoInfo(id: "/off", path: "/off", name: "z-off", defaultBranch: "main", isBare: false)
+        let worktrees: [String: [WorktreeEntry]] = [
+            "/onmain": [wt(branch: "main", repoID: "/onmain")],
+            "/off": [wt(branch: "topic", repoID: "/off")],
+        ]
+        // off-default group stays first in both directions; only the name
+        // ordering inside each group follows the direction
+        #expect(BranchSort.checkout.sortedRepos([onMain, off], worktrees: worktrees, direction: .descending).map(\.name) == ["z-off", "a-on-main"])
     }
 
     // MARK: - switchMainCheckout
@@ -715,7 +811,10 @@ final class GitCleanupServiceTests {
             "/newer": [wt(branch: "main", repoID: "/newer", date: Date(timeIntervalSince1970: 200))],
             "/undated": [wt(branch: "main", repoID: "/undated", date: nil)],
         ]
-        #expect(BranchSort.lastCommit.sortedRepos([undated, older, newer], worktrees: worktrees) == [newer, older, undated])
+        // function default direction is ascending (oldest first), undated
+        // sink in both directions
+        #expect(BranchSort.lastCommit.sortedRepos([undated, older, newer], worktrees: worktrees, direction: .descending) == [newer, older, undated])
+        #expect(BranchSort.lastCommit.sortedRepos([undated, older, newer], worktrees: worktrees, direction: .ascending) == [older, newer, undated])
     }
 
     @Test func sortedReposLastCommitNameTiebreak() {
@@ -739,6 +838,29 @@ final class GitCleanupServiceTests {
             "/offb": [wt(branch: nil, repoID: "/offb")],
         ]
         #expect(BranchSort.checkout.sortedRepos([onMain, offB, offA], worktrees: worktrees) == [offA, offB, onMain])
+    }
+
+    // MARK: - removeRepository
+
+    @Test func removeRepositoryTrashesRootAndLinkedWorktrees() async throws {
+        let repo = try makeFixtureRepo(name: "repo-rm")
+        let wt = try addWorktree(to: repo, name: "wt-rm", branch: "feat/rm-repo")
+        let info = repoInfo(repo)
+        let entries = try await service.loadWorktrees(repo: info)
+
+        try await service.removeRepository(info, worktrees: entries)
+
+        // root and the linked worktree (which lives outside repo.path) are
+        // both gone, the whole repository is in the Trash
+        #expect(!FileManager.default.fileExists(atPath: repo.path))
+        #expect(!FileManager.default.fileExists(atPath: wt.path))
+    }
+
+    @Test func removeRepositoryThrowsWhenRepoMissing() async throws {
+        let bogus = GitRepoInfo(id: "/nonexistent/git-cleanup-repo", path: "/nonexistent/git-cleanup-repo", name: "gone", defaultBranch: "main", isBare: false)
+        await #expect(throws: Error.self) {
+            try await service.removeRepository(bogus, worktrees: [])
+        }
     }
 
     // MARK: - off-default end to end

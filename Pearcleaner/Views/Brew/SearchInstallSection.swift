@@ -25,6 +25,15 @@ enum BrewPackageSortOption: String, CaseIterable {
         case .date: return "calendar"
         }
     }
+
+    /// Direction each key showed before the direction toggle existed:
+    /// name was A-to-Z, size and install date were biggest/newest first.
+    var defaultDirection: SortDirection {
+        switch self {
+        case .name: .ascending
+        case .size, .date: .descending
+        }
+    }
 }
 
 struct SearchInstallSection: View {
@@ -44,6 +53,11 @@ struct SearchInstallSection: View {
     @AppStorage("settings.brew.showOnlyInstalledOnRequest") private var showOnlyInstalledOnRequest: Bool = false
     @State private var formulaeSortOption: BrewPackageSortOption = .name
     @State private var casksSortOption: BrewPackageSortOption = .name
+    // One direction per list: the two category menus are independent
+    // surfaces, sharing one direction would make flipping one toggle move
+    // the other list. Key change resets to the key's defaultDirection.
+    @State private var formulaeSortDirection: SortDirection = .ascending
+    @State private var casksSortDirection: SortDirection = .ascending
 
     /// Helper to match search query against package name, displayName, and description
     private func matchesSearchQuery(_ package: HomebrewSearchResult, query: String) -> Bool {
@@ -267,7 +281,8 @@ struct SearchInstallSection: View {
                                                 } : nil,
                                                 colorScheme: colorScheme,
                                                 showOnlyInstalledOnRequest: $showOnlyInstalledOnRequest,
-                                                sortOption: $formulaeSortOption
+                                                sortOption: $formulaeSortOption,
+                                                sortDirection: $formulaeSortDirection
                                             )
                                         }
 
@@ -296,7 +311,8 @@ struct SearchInstallSection: View {
                                             onUpdateAll: nil,
                                             colorScheme: colorScheme,
                                             showOnlyInstalledOnRequest: $showOnlyInstalledOnRequest,
-                                            sortOption: $formulaeSortOption
+                                            sortOption: $formulaeSortOption,
+                                            sortDirection: $formulaeSortDirection
                                         )
 
                                         // Casks category
@@ -321,7 +337,8 @@ struct SearchInstallSection: View {
                                             onUpdateAll: nil,
                                             colorScheme: colorScheme,
                                             showOnlyInstalledOnRequest: $showOnlyInstalledOnRequest,
-                                            sortOption: $casksSortOption
+                                            sortOption: $casksSortOption,
+                                            sortDirection: $casksSortDirection
                                         )
                                     } else {
                                         // Show categorized view for Available tab (matches Installed/Updater view pattern)
@@ -2727,27 +2744,39 @@ struct InstalledCategoryView: View {
     let colorScheme: ColorScheme
     @Binding var showOnlyInstalledOnRequest: Bool
     @Binding var sortOption: BrewPackageSortOption
+    @Binding var sortDirection: SortDirection
 
     private var sortedPackages: [HomebrewSearchResult] {
+        // Ascending comparators; the direction toggle decides which end
+        // lands on top (defaults in BrewPackageSortOption.defaultDirection
+        // keep the pre-toggle order for every key).
         switch sortOption {
         case .name:
-            return packages.sorted { ($0.displayName ?? $0.name).sortKey < ($1.displayName ?? $1.name).sortKey }
+            return sortDirection.sorted(packages) {
+                ($0.displayName ?? $0.name).sortKey < ($1.displayName ?? $1.name).sortKey
+            }
         case .size:
-            // Sort by size bytes (largest first)
-            // Get size from InstalledPackage
+            // InstalledPackage lists hold the size bytes; search rows carry
+            // only the display string. Unknown sizes sink in both directions.
             return packages.sorted { pkg1, pkg2 in
-                let size1 = brewManager.installedFormulae.first(where: { $0.name == pkg1.name })?.sizeBytes ??
-                           brewManager.installedCasks.first(where: { $0.name == pkg1.name })?.sizeBytes ?? 0
-                let size2 = brewManager.installedFormulae.first(where: { $0.name == pkg2.name })?.sizeBytes ??
-                           brewManager.installedCasks.first(where: { $0.name == pkg2.name })?.sizeBytes ?? 0
-                return size1 > size2
+                let size1 = brewManager.installedFormulae.first(where: { $0.name == pkg1.name })?.sizeBytes
+                    ?? brewManager.installedCasks.first(where: { $0.name == pkg1.name })?.sizeBytes
+                let size2 = brewManager.installedFormulae.first(where: { $0.name == pkg2.name })?.sizeBytes
+                    ?? brewManager.installedCasks.first(where: { $0.name == pkg2.name })?.sizeBytes
+                switch (size1, size2) {
+                case let (s1?, s2?): return sortDirection.applied(to: s1 < s2)
+                case (nil, nil): return false
+                case (nil, _): return false
+                default: return true
+                }
             }
         case .date:
-            // Newest install first, unknown dates sink to the bottom
+            // Install date; unknown dates sink to the bottom
             return BrowseEngine.sortByInstallDate(
                 packages,
                 formulae: brewManager.installedFormulae,
-                casks: brewManager.installedCasks
+                casks: brewManager.installedCasks,
+                direction: sortDirection
             )
         }
     }
@@ -2815,6 +2844,11 @@ struct InstalledCategoryView: View {
                     .labelStyle(.titleAndIcon)
                     .buttonStyle(.plain)
                     .help("Sort by \(sortOption.rawValue)")
+
+                    SortDirectionToggle(direction: $sortDirection)
+                        .onChange(of: sortOption) { newOption in
+                            sortDirection = newOption.defaultDirection
+                        }
 
                     // Show "Update All" button if provided
                     if let onUpdateAll = onUpdateAll {

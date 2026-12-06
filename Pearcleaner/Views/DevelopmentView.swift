@@ -18,6 +18,16 @@ struct EnvironmentCleanerView: View {
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
     @AppStorage("settings.development.sortOption") private var devSortOption: DevSortOption = .name
+    // Development list direction. Key change resets it to the key's
+    // defaultDirection (the fixed order that key showed before toggles),
+    // so the direction never lies about what a fresh key selection shows.
+    @AppStorage("settings.development.sortDirection") private var devSortDirection: SortDirection =
+        .ascending
+    // True once the user has flipped the toggle (or changed key, which also
+    // writes the key's default). Until then every launch snaps the direction
+    // to the key's defaultDirection, so the upgrade that installs the toggle
+    // keeps the exact order each key showed before.
+    @AppStorage("settings.development.sortDirectionTouched") private var directionTouched = false
     @State private var vmGroupsByTool: [String: [VMContainerGroup]] = [:]
     @State private var vmScanActive = false
 
@@ -34,37 +44,50 @@ struct EnvironmentCleanerView: View {
     /// section's aggregate. Size sorts the biggest artifacts first,
     /// name/folder sort alphabetically, age sorts the oldest first.
     private func compareSections(_ lhs: VMContainerPresentation.MergedSection, _ rhs: VMContainerPresentation.MergedSection) -> Bool {
+        // Direction applies to the primary comparison only; the name
+        // tiebreak keeps ascending order in both directions.
         switch devSortOption {
         case .size:
-            if lhs.totalSize != rhs.totalSize { return lhs.totalSize > rhs.totalSize }
+            if lhs.totalSize != rhs.totalSize { return devSortDirection.applied(to: lhs.totalSize < rhs.totalSize) }
         case .age:
-            let leftDate = lhs.newestModified ?? .distantFuture
-            let rightDate = rhs.newestModified ?? .distantFuture
-            if leftDate != rightDate { return leftDate < rightDate }
+            switch (lhs.newestModified, rhs.newestModified) {
+            case let (leftDate?, rightDate?):
+                if leftDate != rightDate { return devSortDirection.applied(to: leftDate < rightDate) }
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: break
+            }
         case .name, .folder:
             break
         }
         return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
     }
 
-    /// Path-row sort inside one section. Bigger and older first where
-    /// relevant, path as the stable tie breaker.
+    /// Path-row sort inside one section. Direction applies to the primary
+    /// comparison only; ties keep their pre-toggle order.
     private func sortedEntries(_ entries: [DevPathAnalysis]) -> [DevPathAnalysis] {
         entries.sorted { left, right in
             switch devSortOption {
             case .name:
                 break
             case .size:
-                if left.sizeBytes != right.sizeBytes { return left.sizeBytes > right.sizeBytes }
+                if left.sizeBytes != right.sizeBytes {
+                    return devSortDirection.applied(to: left.sizeBytes < right.sizeBytes)
+                }
             case .age:
-                let leftDate = left.modifiedDate ?? .distantFuture
-                let rightDate = right.modifiedDate ?? .distantFuture
-                if leftDate != rightDate { return leftDate < rightDate }
+                switch (left.modifiedDate, right.modifiedDate) {
+                case let (leftDate?, rightDate?):
+                    if leftDate != rightDate { return devSortDirection.applied(to: leftDate < rightDate) }
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: break
+                }
             case .folder:
                 let leftFolder = (left.rawPath as NSString).deletingLastPathComponent
                 let rightFolder = (right.rawPath as NSString).deletingLastPathComponent
                 if leftFolder != rightFolder {
-                    return leftFolder.localizedCaseInsensitiveCompare(rightFolder) == .orderedAscending
+                    return devSortDirection.applied(to:
+                        leftFolder.localizedCaseInsensitiveCompare(rightFolder) == .orderedAscending)
                 }
             }
             return left.rawPath.localizedCaseInsensitiveCompare(right.rawPath) == .orderedAscending
@@ -165,7 +188,7 @@ struct EnvironmentCleanerView: View {
                     }
 
                     ForEach(section.groups) { group in
-                        VMContainerGroupContentView(group: group, sortOption: devSortOption) {
+                        VMContainerGroupContentView(group: group, sortOption: devSortOption, sortDirection: devSortDirection) {
                             refreshVMScan()
                         }
                     }
@@ -440,6 +463,13 @@ struct EnvironmentCleanerView: View {
             }
             devEngine.analyzeIfNeeded()
             refreshVMScan()
+            // Upgrade installing the toggle must look exactly like before:
+            // until the user flips anything, the persisted direction yields
+            // to the key's defaultDirection. Once touched, the user's choice
+            // survives relaunches.
+            if !directionTouched {
+                devSortDirection = devSortOption.defaultDirection
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("DevelopmentViewShouldRefresh"))) { _ in
             refreshPaths(force: true)
@@ -589,6 +619,19 @@ struct EnvironmentCleanerView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help("Sort environments and paths by name, size, age or folder")
+
+            SortDirectionToggle(direction: $devSortDirection)
+                .onChange(of: devSortOption) { newOption in
+                    // New key, new natural order: reset to the fixed direction
+                    // that key showed before the toggle existed.
+                    devSortDirection = newOption.defaultDirection
+                }
+                .onChange(of: devSortDirection) { _ in
+                    // Direction writes count as touched: the user flipped the
+                    // toggle, or a key change wrote the key's default (the
+                    // onAppear snap would write it anyway).
+                    directionTouched = true
+                }
         }
         .padding(.vertical)
     }
@@ -1007,6 +1050,10 @@ struct PipPackageCleanerView: View {
     @State private var sitePackages: [String] = []
     @State private var showFileImporter: Bool = false
     @State private var sortOption: PipSortOption = .name
+    // Local like the key above (Pip sort is not persisted). Key change
+    // resets it to the key's defaultDirection so a fresh key shows the
+    // same fixed order it had before the toggle existed.
+    @State private var pipSortDirection: SortDirection = .ascending
 
     struct PipPackage: Identifiable {
         let id = UUID()
@@ -1024,6 +1071,15 @@ struct PipPackageCleanerView: View {
             switch self {
             case .name: return "list.bullet"
             case .size: return "arrow.up.arrow.down"
+            }
+        }
+
+        /// Direction each key showed before the toggle existed: name was
+        /// A-to-Z, size was largest-first.
+        var defaultDirection: SortDirection {
+            switch self {
+            case .name: .ascending
+            case .size: .descending
             }
         }
     }
@@ -1116,6 +1172,12 @@ struct PipPackageCleanerView: View {
                         .labelStyle(.titleAndIcon)
                         .buttonStyle(.plain)
                         .help("Sort by \(sortOption.rawValue)")
+
+                        SortDirectionToggle(direction: $pipSortDirection)
+                            .onChange(of: sortOption) { newOption in
+                                pipSortDirection = newOption.defaultDirection
+                            }
+
 
                         if !selectedPackages.isEmpty {
                             Button {
@@ -1299,14 +1361,19 @@ struct PipPackageCleanerView: View {
                         }
                     }
 
-                    // Sort after all sizes are calculated
+                    // Sort after all sizes are calculated. Ascending form;
+                    // pipSortDirection decides which end lands on top.
                     await MainActor.run {
-                        packages.sort { ($0.sizeBytes ?? 0) > ($1.sizeBytes ?? 0) }
+                        packages = pipSortDirection.sorted(packages) {
+                            ($0.sizeBytes ?? 0) < ($1.sizeBytes ?? 0)
+                        }
                     }
                 }
             } else {
                 // Sort by name immediately
-                packages.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                packages = pipSortDirection.sorted(packages) {
+                    $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+                }
             }
         }
     }
@@ -1335,9 +1402,11 @@ struct PipPackageCleanerView: View {
     private func sortedPackages() -> [PipPackage] {
         switch sortOption {
         case .name:
-            return packages.sorted { $0.name.lowercased() < $1.name.lowercased() }
+            return pipSortDirection.sorted(packages) {
+                $0.name.lowercased() < $1.name.lowercased()
+            }
         case .size:
-            return packages.sorted { ($0.sizeBytes ?? 0) > ($1.sizeBytes ?? 0) }
+            return pipSortDirection.sorted(packages) { ($0.sizeBytes ?? 0) < ($1.sizeBytes ?? 0) }
         }
     }
 

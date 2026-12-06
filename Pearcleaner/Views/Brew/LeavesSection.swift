@@ -41,6 +41,15 @@ enum LeavesSortOption: String, CaseIterable, Identifiable {
         case .size: return "arrow.up.arrow.down"
         }
     }
+
+    /// Direction each key showed before the direction toggle existed:
+    /// name was A-to-Z, install date and size were biggest/newest first.
+    var defaultDirection: SortDirection {
+        switch self {
+        case .name: .ascending
+        case .date, .size: .descending
+        }
+    }
 }
 
 /// Lists packages installed by hand (formulae with installed_on_request plus all casks)
@@ -53,6 +62,9 @@ struct LeavesSection: View {
     @State private var searchQuery: String = ""
     @State private var filter: LeavesFilter = .all
     @State private var sortOption: LeavesSortOption = .name
+    // Key change resets it to the key's defaultDirection, the fixed order
+    // that key showed before the toggle existed.
+    @State private var sortDirection: SortDirection = .ascending
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
     @AppStorage("settings.general.confirmAlert") private var confirmAlert: Bool = false
 
@@ -80,7 +92,7 @@ struct LeavesSection: View {
     }
 
     private var sortedLeaves: [InstalledPackage] {
-        LeavesEngine.sort(filteredLeaves, by: sortOption)
+        LeavesEngine.sort(filteredLeaves, by: sortOption, direction: sortDirection)
     }
 
     private var resultsCountText: String {
@@ -143,6 +155,11 @@ struct LeavesSection: View {
                 .buttonStyle(.plain)
                 .fixedSize()
                 .help("Sort by \(sortOption.rawValue)")
+
+                SortDirectionToggle(direction: $sortDirection)
+                    .onChange(of: sortOption) { newOption in
+                        sortDirection = newOption.defaultDirection
+                    }
             }
             .padding(.horizontal, 20)
             .padding(.top, 10)

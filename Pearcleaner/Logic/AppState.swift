@@ -760,6 +760,17 @@ enum SortOption: Int, CaseIterable, Identifiable {
 
     var id: Int { rawValue }
 
+    /// Direction the sidebar list showed BEFORE the direction toggle existed,
+    /// so opening the app looks identical for every sort key until the user
+    /// flips the toggle: name was A-to-Z, size was largest-first, dates were
+    /// newest-first.
+    var defaultDirection: SortDirection {
+        switch self {
+        case .alphabetical: .ascending
+        case .size, .creationDate, .dateAdded, .contentChangeDate, .lastUsedDate: .descending
+        }
+    }
+
     var title: String {
         let titles: [String] = [
             String(localized: "App Name"),
@@ -780,6 +791,17 @@ enum SortOptionList: String, CaseIterable {
     case size = "size"
     case score = "score"
     case age = "age"
+
+    /// Direction each key showed before the toggle existed: name/path were
+    /// A-to-Z, size/score were biggest-first, age was oldest-first. Both the
+    /// Files and Zombie views read this so switching keys snaps back to the
+    /// order users already know.
+    var defaultDirection: SortDirection {
+        switch self {
+        case .name, .path, .age: .ascending
+        case .size, .score: .descending
+        }
+    }
 
     var title: String {
         switch self {

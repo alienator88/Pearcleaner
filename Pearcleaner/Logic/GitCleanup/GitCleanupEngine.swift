@@ -240,6 +240,47 @@ final class GitCleanupEngine: ObservableObject {
         await reload(repos: affected)
     }
 
+    // Whole-repo Trash. No reload afterwards: the repo folder is gone, git
+    // cannot report on it anymore, so the group is dropped from all state
+    // instead of being rescanned into an error row.
+    func removeRepository(_ repo: GitRepoInfo) async {
+        guard !isOperating else { return }
+        isOperating = true
+        defer {
+            isOperating = false
+            operationProgress = nil
+        }
+        operationProgress = String(localized: "Moving repository to Trash…")
+        do {
+            try await service.removeRepository(repo, worktrees: worktrees(for: repo))
+            repos.removeAll { $0.id == repo.id }
+            worktrees[repo.id] = nil
+            branches[repo.id] = nil
+            // stale selection rows would otherwise point at entries that no
+            // longer render anywhere
+            selectedKeysBelonging(to: repo.id).forEach { rowErrors[$0] = nil }
+        } catch {
+            rowErrors[repo.id] = error.localizedDescription
+        }
+    }
+
+    private func selectedKeysBelonging(to repoID: String) -> [String] {
+        (worktrees[repoID]?.map { $0.id } ?? []) + (branches[repoID]?.map { $0.id } ?? [])
+    }
+
+    // Single-repo rescan from disk. Reuses reload's merge semantics so a
+    // failed load keeps the previous rows instead of blanking the section.
+    func refresh(repo: GitRepoInfo) async {
+        guard !isOperating, !isScanning else { return }
+        isOperating = true
+        defer {
+            isOperating = false
+            operationProgress = nil
+        }
+        operationProgress = String(localized: "Refreshing \(String(repo.name))…")
+        await reload(repos: [repo.id])
+    }
+
     private func reload(repos affected: Set<String>) async {
         guard !affected.isEmpty else { return }
         var wt = worktrees

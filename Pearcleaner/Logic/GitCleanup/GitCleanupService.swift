@@ -42,6 +42,7 @@ protocol GitCleanupServicing {
     func deleteBranch(_ entry: BranchEntry, allowUnmerged: Bool) async throws
     func pruneWorktrees(repo: GitRepoInfo) async throws
     func switchMainCheckout(_ entry: WorktreeEntry) async throws
+    func removeRepository(_ repo: GitRepoInfo, worktrees: [WorktreeEntry]) async throws
 }
 
 final class GitCleanupService: GitCleanupServicing {
@@ -464,6 +465,42 @@ final class GitCleanupService: GitCleanupServicing {
             _ = try await runGit(["switch", defaultBranch], cwd: cwd)
         } else {
             _ = try await runGit(["switch", "-c", defaultBranch], cwd: cwd)
+        }
+    }
+
+    // Whole-repo removal. The repo root alone is not enough: linked
+    // worktrees live outside repo.path (siblings or anywhere else), and
+    // deleting the .git folder without them would leave folders that git
+    // still thinks are live worktrees. So the Trash set is the root plus
+    // every linked worktree path that is not already inside the root.
+    func removeRepository(_ repo: GitRepoInfo, worktrees: [WorktreeEntry]) async throws {
+        // dedup inline: the app's normalizedDeletionURLs lives in UndoManager,
+        // which the SPM harness does not compile, so this stays self-contained
+        let fm = FileManager.default
+        var unique = Set<String>()
+        for path in [repo.path] + worktrees.map({ $0.path }) {
+            // resolvingSymlinksInPath matches how repo.path was normalized
+            // during the scan (/var -> /private/var), otherwise the same folder
+            // enters twice and trashing the first copy fails the second
+            unique.insert(URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path)
+        }
+        let kept = unique.filter { path in
+            // a path inside another kept path disappears with its parent;
+            // dropping it avoids a guaranteed-failure trash call
+            !unique.contains { other in
+                other != path && path.hasPrefix(other + "/")
+            }
+        }
+        // shallow first: trashing a nested path before its parent would
+        // make the parent trash fail with a missing item
+        for path in kept.sorted() {
+            let url = URL(fileURLWithPath: path)
+            var resultingURL: NSURL? = nil
+            do {
+                try fm.trashItem(at: url, resultingItemURL: &resultingURL)
+            } catch {
+                throw GitCleanupError.gitFailed(String(localized: "Moving \(String(url.lastPathComponent)) to the Trash failed: \(String(error.localizedDescription))"))
+            }
         }
     }
 

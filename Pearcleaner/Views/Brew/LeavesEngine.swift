@@ -56,22 +56,39 @@ enum LeavesEngine {
         return result
     }
 
-    static func sort(_ packages: [InstalledPackage], by option: LeavesSortOption) -> [InstalledPackage] {
+    static func sort(
+        _ packages: [InstalledPackage],
+        by option: LeavesSortOption,
+        direction: SortDirection = .ascending
+    ) -> [InstalledPackage] {
+        // Direction applies only to the primary key; unknown dates and
+        // tiebreaks keep their order in both directions.
         switch option {
         case .name:
-            return packages.sorted { ($0.displayName ?? $0.name).sortKey < ($1.displayName ?? $1.name).sortKey }
+            return direction.sorted(packages) {
+                ($0.displayName ?? $0.name).sortKey < ($1.displayName ?? $1.name).sortKey
+            }
         case .date:
-            // Newest first, unknown dates last
+            // Oldest first ascending, unknown dates last in both directions
             return packages.sorted { lhs, rhs in
                 switch (lhs.installedOn, rhs.installedOn) {
-                case let (l?, r?): return l > r
+                case let (l?, r?): return direction.applied(to: l < r)
                 case (_?, nil): return true
                 case (nil, _?): return false
                 default: return (lhs.displayName ?? lhs.name).sortKey < (rhs.displayName ?? rhs.name).sortKey
                 }
             }
         case .size:
-            return packages.sorted { ($0.sizeBytes ?? 0) > ($1.sizeBytes ?? 0) }
+            // Unknown sizes last in both directions; equal sizes keep no
+            // tiebreak, matching the original single-key form
+            return packages.sorted { lhs, rhs in
+                switch (lhs.sizeBytes, rhs.sizeBytes) {
+                case let (l?, r?): return direction.applied(to: l < r)
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: return false
+                }
+            }
         }
     }
 

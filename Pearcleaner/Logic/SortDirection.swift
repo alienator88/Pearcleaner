@@ -48,6 +48,10 @@ enum SortDirection: String, CaseIterable, Hashable {
     /// comparator with its arguments swapped, so equal keys stay equal
     /// (both comparisons false) and the ordering stays a strict weak
     /// ordering instead of asserting both entries come before each other.
+    /// Single-key comparators only: multi-key comparators with pins or
+    /// tiebreaks must apply the direction to the primary comparison via
+    /// applied(to:) and keep pins and tiebreaks outside, otherwise the
+    /// swap flips those too.
     func sorted<T>(_ entries: [T], by areInAscendingOrder: (T, T) -> Bool) -> [T] {
         switch self {
         case .ascending: entries.sorted(by: areInAscendingOrder)

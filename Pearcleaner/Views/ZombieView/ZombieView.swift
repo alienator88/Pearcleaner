@@ -22,6 +22,17 @@ struct ZombieView: View {
     @AppStorage("settings.sentinel.enable") private var sentinel: Bool = false
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
     @AppStorage("settings.general.selectedSort") var selectedSort: SortOptionList = .name
+    // Own direction key (FilesView shares the sort KEY above but keeps its
+    // own direction, the two lists are different surfaces). Same snap-to-
+    // default pattern as the files list: key change resets direction.
+    @AppStorage("settings.general.sortDirectionZombie") var sortDirection: SortDirection =
+        .ascending
+    // True once the user has flipped the toggle (or changed key, which also
+    // writes the key's default). Until then every launch snaps the direction
+    // to the key's defaultDirection, so the upgrade that installs the toggle
+    // keeps the exact order each key showed before.
+    @AppStorage("settings.general.sortDirectionZombieTouched") private var directionTouched = false
+    @State private var lastDirectionUsed: SortDirection? = nil
     @AppStorage("settings.interface.zombieListViewMode") private var viewMode: FileListViewMode = .simple
     @AppStorage("settings.general.confirmAlert") private var confirmAlert: Bool = false
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
@@ -326,6 +337,13 @@ struct ZombieView: View {
                 // Only trigger scan if warning has been acknowledged
                 startFileScan()
             }
+            // Upgrade installing the toggle must look exactly like before:
+            // until the user flips anything, the persisted direction yields
+            // to the key's defaultDirection. Once touched, the user's choice
+            // survives relaunches.
+            if !directionTouched {
+                sortDirection = selectedSort.defaultDirection
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("ZombieViewShouldRefresh"))) { _ in
             // Refresh orphaned files search
@@ -376,6 +394,24 @@ struct ZombieView: View {
                     Label(selectedSort.title, systemImage: selectedSort.systemImage)
                 }
                 .help("Sort by \(selectedSort.title). Click to cycle through options")
+
+                SortDirectionToggle(direction: $sortDirection)
+                    .onChange(of: sortDirection) { _ in
+                        updateMemoizedFiles(
+                            for: searchZ, selectedSort: selectedSort, force: true)
+                    }
+                    .onChange(of: selectedSort) { newSort in
+                        // New key, new natural order: reset to the fixed
+                        // direction that key showed before toggles existed.
+                        sortDirection = newSort.defaultDirection
+                    }
+                    .onChange(of: sortDirection) { _ in
+                        // Any direction write counts as touched: the user
+                        // flipped the toggle, or the key-change reset above
+                        // wrote the key's default anyway.
+                        directionTouched = true
+                    }
+
 
                 if appState.showProgress {
                     Button {
@@ -531,7 +567,11 @@ struct ZombieView: View {
 
 
     private func updateMemoizedFiles(for searchTerm: String, selectedSort: SortOptionList, force: Bool = false) {
-        if !force && searchTerm == lastSearchTermUsed && self.selectedSort == selectedSort {
+        // Direction is part of the memo key: flipping the toggle reuses this
+        // path with force, while any silent direction drift still recomputes.
+        if !force && searchTerm == lastSearchTermUsed && self.selectedSort == selectedSort
+            && sortDirection == lastDirectionUsed
+        {
             return
         }
 
@@ -540,6 +580,7 @@ struct ZombieView: View {
         totalSize = results.totalSize
         lastSearchTermUsed = searchTerm
         self.selectedSort = selectedSort
+        lastDirectionUsed = sortDirection
         updateTotalSizes()
     }
 
@@ -548,12 +589,14 @@ struct ZombieView: View {
 
         let filteredFiles = fileSize.filter { url, _ in searchTerm.isEmpty || url.lastPathComponent.localizedCaseInsensitiveContains(searchTerm) }
 
-        let sortedFilteredFiles = filteredFiles.sorted { (left, right) -> Bool in
+        // Direction applies to the primary comparison only; pins and
+        // tiebreaks keep their order in both directions.
+        let sortedFilteredFiles = Array(filteredFiles).sorted { left, right -> Bool in
             switch selectedSort {
             case .name:
                 return left.key.lastPathComponent.pearFormat() < right.key.lastPathComponent.pearFormat()
             case .size:
-                return left.value > right.value
+                return sortDirection.applied(to: left.value < right.value)
             case .path:
                 return left.key.path.localizedCaseInsensitiveCompare(right.key.path) == .orderedAscending
             case .score:
@@ -561,14 +604,19 @@ struct ZombieView: View {
                 // top of the list is the most certain and biggest wins.
                 let leftScore = appState.zombieFile.fileScore[left.key] ?? 0
                 let rightScore = appState.zombieFile.fileScore[right.key] ?? 0
-                if leftScore != rightScore { return leftScore > rightScore }
+                if leftScore != rightScore { return sortDirection.applied(to: leftScore < rightScore) }
                 return left.value > right.value
             case .age:
-                // Oldest leftovers first; missing dates sort as newest.
-                let leftDate = zombieFileAge(left.key) ?? .distantFuture
-                let rightDate = zombieFileAge(right.key) ?? .distantFuture
-                if leftDate != rightDate { return leftDate < rightDate }
-                return left.value > right.value
+                // Oldest leftovers first; missing dates sink in both
+                // directions.
+                switch (zombieFileAge(left.key), zombieFileAge(right.key)) {
+                case let (leftDate?, rightDate?):
+                    if leftDate != rightDate { return sortDirection.applied(to: leftDate < rightDate) }
+                    return left.value > right.value
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: return left.value > right.value
+                }
             }
         }.map(\.key)
 
