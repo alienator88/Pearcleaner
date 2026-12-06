@@ -79,6 +79,12 @@ struct GitCleanupView: View {
                 }
             }
             Spacer()
+            if !engine.repos.isEmpty {
+                Toggle(String(localized: "Allow deleting unmerged branches"), isOn: $allowUnmergedDelete)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .help(String(localized: "Unlocks branches not merged into the default branch. Their commits are lost permanently when deleted."))
+            }
             selectMenu
             if engine.repos.isEmpty && !engine.isScanning {
                 Picker(String(localized: "Scan depth"), selection: $depth) {
@@ -121,8 +127,6 @@ struct GitCleanupView: View {
                 selectedBranchIDs = []
                 selectedStaleRepoIDs = []
             }
-            Divider()
-            Toggle(String(localized: "Allow deleting unmerged branches"), isOn: $allowUnmergedDelete)
         } label: {
             Label(String(localized: "Select"), systemImage: "checkmark.circle")
         }
