@@ -32,6 +32,9 @@ struct GitCleanupView: View {
                 emptyState
             } else {
                 tableArea
+                if engine.isOperating {
+                    operationBar
+                }
                 if !engine.repos.isEmpty {
                     actionBar
                 }
@@ -83,6 +86,7 @@ struct GitCleanupView: View {
                 Toggle(String(localized: "Allow deleting unmerged branches"), isOn: $allowUnmergedDelete)
                     .toggleStyle(.switch)
                     .controlSize(.small)
+                    .disabled(engine.isOperating)
                     .help(String(localized: "Unlocks branches not merged into the default branch. Their commits are lost permanently when deleted."))
             }
             selectMenu
@@ -130,7 +134,7 @@ struct GitCleanupView: View {
         } label: {
             Label(String(localized: "Select"), systemImage: "checkmark.circle")
         }
-        .disabled(engine.repos.isEmpty)
+        .disabled(engine.repos.isEmpty || engine.isOperating)
     }
 
     private var deletableBranchIDs: Set<String> {
@@ -262,6 +266,21 @@ struct GitCleanupView: View {
         }
     }
 
+    private var operationBar: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+            Text(engine.operationProgress ?? "")
+                .font(.callout)
+                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                .lineLimit(1)
+            Spacer()
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 6)
+        .background(ThemeColors.shared(for: colorScheme).primaryBG)
+    }
+
     // MARK: - Action bar
 
     private var selectedRemovableWorktrees: [WorktreeEntry] {
@@ -285,21 +304,21 @@ struct GitCleanupView: View {
                 Text(String(localized: "Delete \(String(selectedDeletableBranches.count)) Branches…"))
             }
             .buttonStyle(SimpleButtonStyle(icon: "scissors", label: String(localized: "Delete \(String(selectedDeletableBranches.count)) Branches…"), help: String(localized: "Delete the selected merged branches")))
-            .disabled(selectedDeletableBranches.isEmpty)
+            .disabled(selectedDeletableBranches.isEmpty || engine.isOperating)
             Button {
                 showWorktreeConfirm = true
             } label: {
                 Text(String(localized: "Remove \(String(selectedRemovableWorktrees.count)) Worktrees…"))
             }
             .buttonStyle(SimpleButtonStyle(icon: "trash", label: String(localized: "Remove \(String(selectedRemovableWorktrees.count)) Worktrees…"), help: String(localized: "Remove the selected worktree folders")))
-            .disabled(selectedRemovableWorktrees.isEmpty)
+            .disabled(selectedRemovableWorktrees.isEmpty || engine.isOperating)
             Button {
                 showPruneConfirm = true
             } label: {
                 Text(String(localized: "Prune"))
             }
             .buttonStyle(SimpleButtonStyle(icon: "gobackward.minus", label: String(localized: "Prune"), help: String(localized: "Prune stale worktree metadata entries")))
-            .disabled(selectedStaleRepos.isEmpty)
+            .disabled(selectedStaleRepos.isEmpty || engine.isOperating)
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 10)
@@ -447,7 +466,7 @@ struct GitCleanupView: View {
                     let toPrune = repos
                     showPruneConfirm = false
                     Task {
-                        for repo in toPrune { await engine.prune(repo: repo) }
+                        await engine.prune(repos: toPrune)
                         selectedStaleRepoIDs = []
                     }
                 }
