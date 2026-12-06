@@ -634,6 +634,143 @@ final class GitCleanupServiceTests {
         await #expect(throws: Error.self) { try await service.switchMainCheckout(main) }
     }
 
+    func wt(branch: String?, repoID: String = "/repo", main: Bool = true, date: Date? = nil) -> WorktreeEntry {
+        WorktreeEntry(
+            id: "\(repoID)/\(branch ?? "detached")", repoID: repoID, path: "\(repoID)/\(branch ?? "detached")",
+            branch: branch, detachedSHA: branch == nil ? "abc1234" : nil, isMainWorktree: main, isStale: false,
+            dirtyFileCount: 0, sizeBytes: 0, lastCommitDate: date, lastCommitAuthor: nil,
+            lastCommitSubject: nil, lastCommitCommitter: nil, lastCommitEmail: nil,
+            commitCount: 1, createdAt: nil
+        )
+    }
+
+    // MARK: - BranchFilter offDefaultCheckout
+
+    @Test func branchFilterOffDefaultMatchesAllBranchEntries() {
+        let entry = BranchEntry(
+            id: "r/main", repoID: "r", name: "main", isDefault: true,
+            isMergedIntoDefault: true, aheadOfDefault: 0, behindDefault: 0,
+            checkedOutInWorktree: false, mergedViaSquash: false, lastCommitDate: nil,
+            lastCommitAuthor: nil, lastCommitSubject: nil, creationDate: nil,
+            committer: nil, committerEmail: nil, commitCount: 1
+        )
+        #expect(BranchFilter.offDefaultCheckout.matches(entry))
+    }
+
+    @Test func branchFilterLocalizedNameForNewCase() {
+        #expect(!BranchFilter.offDefaultCheckout.localizedName.isEmpty)
+        #expect(BranchFilter.offDefaultCheckout.localizedName == "not on default branch")
+        #expect(BranchFilter.offDefaultCheckout.id == "offDefaultCheckout")
+        #expect(BranchFilter.allCases.map(\.id).contains("all"))
+    }
+
+    @Test func matchesRepoHidesOnDefaultRepo() {
+        let repo = GitRepoInfo(id: "/repo", path: "/repo", name: "repo", defaultBranch: "main", isBare: false)
+        #expect(!BranchFilter.offDefaultCheckout.matchesRepo(repo, mainWorktree: wt(branch: "main")))
+    }
+
+    @Test func matchesRepoShowsOffDefaultRepo() {
+        let repo = GitRepoInfo(id: "/repo", path: "/repo", name: "repo", defaultBranch: "main", isBare: false)
+        #expect(BranchFilter.offDefaultCheckout.matchesRepo(repo, mainWorktree: wt(branch: "topic")))
+    }
+
+    @Test func matchesRepoDetachedHeadIsOffDefault() {
+        let repo = GitRepoInfo(id: "/repo", path: "/repo", name: "repo", defaultBranch: "main", isBare: false)
+        #expect(BranchFilter.offDefaultCheckout.matchesRepo(repo, mainWorktree: wt(branch: nil)))
+    }
+
+    @Test func matchesRepoHiddenWithoutDefaultBranch() {
+        let repo = GitRepoInfo(id: "/repo", path: "/repo", name: "repo", defaultBranch: nil, isBare: false)
+        #expect(!BranchFilter.offDefaultCheckout.matchesRepo(repo, mainWorktree: wt(branch: "topic")))
+    }
+
+    @Test func matchesRepoHiddenWithoutMainWorktree() {
+        let repo = GitRepoInfo(id: "/repo", path: "/repo", name: "repo", defaultBranch: "main", isBare: false)
+        #expect(!BranchFilter.offDefaultCheckout.matchesRepo(repo, mainWorktree: nil))
+    }
+
+    @Test func oldFilterCasesNeverHideRepos() {
+        let repo = GitRepoInfo(id: "/repo", path: "/repo", name: "repo", defaultBranch: "main", isBare: false)
+        let mainWorktree = wt(branch: "topic")
+        for filter in BranchFilter.allCases where filter != .offDefaultCheckout {
+            #expect(filter.matchesRepo(repo, mainWorktree: mainWorktree))
+        }
+    }
+
+    // MARK: - BranchSort.sortedRepos
+
+    @Test func sortedReposByName() {
+        let b = GitRepoInfo(id: "/b", path: "/b", name: "bravo", defaultBranch: "main", isBare: false)
+        let a = GitRepoInfo(id: "/a", path: "/a", name: "alpha", defaultBranch: "main", isBare: false)
+        #expect(BranchSort.name.sortedRepos([b, a], worktrees: [:]) == [a, b])
+    }
+
+    @Test func sortedReposByLastCommit() {
+        let older = GitRepoInfo(id: "/older", path: "/older", name: "older", defaultBranch: "main", isBare: false)
+        let newer = GitRepoInfo(id: "/newer", path: "/newer", name: "newer", defaultBranch: "main", isBare: false)
+        let undated = GitRepoInfo(id: "/undated", path: "/undated", name: "undated", defaultBranch: "main", isBare: false)
+        let worktrees: [String: [WorktreeEntry]] = [
+            "/older": [wt(branch: "main", repoID: "/older", date: Date(timeIntervalSince1970: 100))],
+            "/newer": [wt(branch: "main", repoID: "/newer", date: Date(timeIntervalSince1970: 200))],
+            "/undated": [wt(branch: "main", repoID: "/undated", date: nil)],
+        ]
+        #expect(BranchSort.lastCommit.sortedRepos([undated, older, newer], worktrees: worktrees) == [newer, older, undated])
+    }
+
+    @Test func sortedReposLastCommitNameTiebreak() {
+        let b = GitRepoInfo(id: "/b", path: "/b", name: "bravo", defaultBranch: "main", isBare: false)
+        let a = GitRepoInfo(id: "/a", path: "/a", name: "alpha", defaultBranch: "main", isBare: false)
+        let date = Date(timeIntervalSince1970: 100)
+        let worktrees: [String: [WorktreeEntry]] = [
+            "/a": [wt(branch: "main", repoID: "/a", date: date)],
+            "/b": [wt(branch: "main", repoID: "/b", date: date)],
+        ]
+        #expect(BranchSort.lastCommit.sortedRepos([b, a], worktrees: worktrees) == [a, b])
+    }
+
+    @Test func sortedReposByCheckoutPutsOffDefaultFirst() {
+        let onMain = GitRepoInfo(id: "/onmain", path: "/onmain", name: "z-on-main", defaultBranch: "main", isBare: false)
+        let offA = GitRepoInfo(id: "/offa", path: "/offa", name: "a-off", defaultBranch: "main", isBare: false)
+        let offB = GitRepoInfo(id: "/offb", path: "/offb", name: "b-off", defaultBranch: "main", isBare: false)
+        let worktrees: [String: [WorktreeEntry]] = [
+            "/onmain": [wt(branch: "main", repoID: "/onmain")],
+            "/offa": [wt(branch: "topic", repoID: "/offa")],
+            "/offb": [wt(branch: nil, repoID: "/offb")],
+        ]
+        #expect(BranchSort.checkout.sortedRepos([onMain, offB, offA], worktrees: worktrees) == [offA, offB, onMain])
+    }
+
+    // MARK: - off-default end to end
+
+    @Test func repoLevelSortAndFilterAgainstRealRepos() async throws {
+        let normal = try makeFixtureRepo(name: "normal-repo")
+        let offRepo = try makeFixtureRepo(name: "off-repo")
+        try runGit(["checkout", "-b", "topic"], cwd: offRepo)
+
+        let normalInfo = repoInfo(normal)
+        let offInfo = repoInfo(offRepo)
+        let normalWTs = try await service.loadWorktrees(repo: normalInfo)
+        let offWTs = try await service.loadWorktrees(repo: offInfo)
+        let worktrees: [String: [WorktreeEntry]] = [normalInfo.id: normalWTs, offInfo.id: offWTs]
+
+        #expect(!BranchFilter.offDefaultCheckout.matchesRepo(normalInfo, mainWorktree: normalWTs.first { $0.isMainWorktree }))
+        #expect(BranchFilter.offDefaultCheckout.matchesRepo(offInfo, mainWorktree: offWTs.first { $0.isMainWorktree }))
+
+        #expect(BranchSort.checkout.sortedRepos([normalInfo, offInfo], worktrees: worktrees).first?.name == "off-repo")
+        #expect(BranchSort.name.sortedRepos([offInfo, normalInfo], worktrees: worktrees).map { $0.name } == ["normal-repo", "off-repo"])
+        // both commits share the same second, so lastCommit can tie and fall
+        // back to name ordering; just assert the output is stable and complete
+        let lastCommitOrder = BranchSort.lastCommit.sortedRepos([offInfo, normalInfo], worktrees: worktrees)
+        #expect(lastCommitOrder.map { $0.name }.sorted() == ["normal-repo", "off-repo"])
+        #expect(BranchSort.lastCommit.sortedRepos(lastCommitOrder, worktrees: worktrees).map { $0.id } == lastCommitOrder.map { $0.id })
+
+        let normalBranches = try await service.loadBranches(repo: normalInfo)
+        let offBranches = try await service.loadBranches(repo: offInfo)
+        for entry in normalBranches + offBranches {
+            #expect(BranchFilter.offDefaultCheckout.matches(entry))
+        }
+    }
+
     private func cleanup() {
         try? FileManager.default.removeItem(at: tempDir)
     }

@@ -315,13 +315,24 @@ struct GitCleanupView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
                 }
+                let wtByRepo = Dictionary(engine.repos.map { ($0.id, engine.worktrees(for: $0)) }, uniquingKeysWith: { a, _ in a })
+                let visibleRepos = branchSort.sortedRepos(
+                    engine.repos.filter { branchFilter.matchesRepo($0, mainWorktree: wtByRepo[$0.id]?.first { $0.isMainWorktree }) },
+                    worktrees: wtByRepo
+                )
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(engine.repos) { repo in
+                    ForEach(visibleRepos) { repo in
                         repoSection(repo)
                     }
                 }
                 if !engine.isScanning && engine.repos.isEmpty && engine.scanProgress == nil && engine.lastScanFolder != nil {
                     Text(String(localized: "No git repositories found in \(String(engine.lastScanFolder!.lastPathComponent)). Try another folder or increase scan depth."))
+                        .font(.callout)
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                        .padding()
+                }
+                if !engine.repos.isEmpty && visibleRepos.isEmpty {
+                    Text(String(localized: "No repositories match the current filter."))
                         .font(.callout)
                         .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
                         .padding()
@@ -933,34 +944,3 @@ struct BranchRow: View {
     }
 }
 
-// MARK: - Branch filter
-
-enum BranchFilter: String, CaseIterable, Identifiable, Hashable {
-    case all
-    case defaultBranch
-    case merged
-    case unmerged
-    case checkedOut
-
-    var id: String { rawValue }
-
-    var localizedName: String {
-        switch self {
-        case .all: String(localized: "All")
-        case .defaultBranch: String(localized: "default branch")
-        case .merged: String(localized: "merged")
-        case .unmerged: String(localized: "unmerged")
-        case .checkedOut: String(localized: "checked out")
-        }
-    }
-
-    func matches(_ entry: BranchEntry) -> Bool {
-        switch self {
-        case .all: true
-        case .defaultBranch: entry.isDefault
-        case .merged: entry.isMergedIntoDefault || entry.mergedViaSquash
-        case .unmerged: !entry.isDefault && !entry.isMergedIntoDefault && !entry.mergedViaSquash
-        case .checkedOut: entry.checkedOutInWorktree
-        }
-    }
-}
