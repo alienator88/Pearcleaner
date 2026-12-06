@@ -21,6 +21,7 @@ struct GitCleanupView: View {
     @State private var showPruneConfirm = false
     @State private var forceRemove = false
     @State private var allowUnmergedDelete = false
+    @State private var branchFilter: BranchFilter = .all
     @State private var showError = false
     @State private var errorMessage = ""
 
@@ -83,6 +84,9 @@ struct GitCleanupView: View {
             }
             Spacer()
             if !engine.repos.isEmpty {
+                filterMenu
+            }
+            if !engine.repos.isEmpty {
                 Toggle(String(localized: "Allow deleting unmerged branches"), isOn: $allowUnmergedDelete)
                     .toggleStyle(.switch)
                     .controlSize(.small)
@@ -135,6 +139,20 @@ struct GitCleanupView: View {
             Label(String(localized: "Select"), systemImage: "checkmark.circle")
         }
         .disabled(engine.repos.isEmpty || engine.isOperating)
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            Picker(String(localized: "Filter"), selection: $branchFilter) {
+                ForEach(BranchFilter.allCases) { filter in
+                    Text(filter.localizedName).tag(filter)
+                }
+            }
+        } label: {
+            Label(String(localized: "Filter"), systemImage: "line.3.horizontal.decrease.circle")
+        }
+        .fixedSize()
+        .disabled(engine.repos.isEmpty)
     }
 
     private var deletableBranchIDs: Set<String> {
@@ -202,7 +220,7 @@ struct GitCleanupView: View {
 
     private func repoSection(_ repo: GitRepoInfo) -> some View {
         let wts = engine.worktrees(for: repo)
-        let brs = engine.branches(for: repo)
+        let brs = engine.branches(for: repo).filter { branchFilter.matches($0) }
         let collapsed = collapsedRepos.contains(repo.id)
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -728,5 +746,37 @@ struct BranchRow: View {
         }
         .frame(width: 300, alignment: .leading)
         .padding()
+    }
+}
+
+// MARK: - Branch filter
+
+enum BranchFilter: String, CaseIterable, Identifiable, Hashable {
+    case all
+    case defaultBranch
+    case merged
+    case unmerged
+    case checkedOut
+
+    var id: String { rawValue }
+
+    var localizedName: String {
+        switch self {
+        case .all: String(localized: "All")
+        case .defaultBranch: String(localized: "default branch")
+        case .merged: String(localized: "merged")
+        case .unmerged: String(localized: "unmerged")
+        case .checkedOut: String(localized: "checked out")
+        }
+    }
+
+    func matches(_ entry: BranchEntry) -> Bool {
+        switch self {
+        case .all: true
+        case .defaultBranch: entry.isDefault
+        case .merged: entry.isMergedIntoDefault || entry.mergedViaSquash
+        case .unmerged: !entry.isDefault && !entry.isMergedIntoDefault && !entry.mergedViaSquash
+        case .checkedOut: entry.checkedOutInWorktree
+        }
     }
 }
