@@ -20,6 +20,7 @@ struct GitCleanupView: View {
     @State private var showBranchConfirm = false
     @State private var showPruneConfirm = false
     @State private var forceRemove = false
+    @State private var allowUnmergedDelete = false
     @State private var showError = false
     @State private var errorMessage = ""
 
@@ -107,7 +108,7 @@ struct GitCleanupView: View {
 
     private var selectMenu: some View {
         Menu {
-            Button(String(localized: "Select merged branches")) {
+            Button(String(localized: "Select deletable branches")) {
                 selectedBranchIDs = deletableBranchIDs
             }
             .disabled(deletableBranchIDs.isEmpty)
@@ -120,6 +121,8 @@ struct GitCleanupView: View {
                 selectedBranchIDs = []
                 selectedStaleRepoIDs = []
             }
+            Divider()
+            Toggle(String(localized: "Allow deleting unmerged branches"), isOn: $allowUnmergedDelete)
         } label: {
             Label(String(localized: "Select"), systemImage: "checkmark.circle")
         }
@@ -127,7 +130,7 @@ struct GitCleanupView: View {
     }
 
     private var deletableBranchIDs: Set<String> {
-        Set(engine.repos.flatMap { repo in engine.branches(for: repo).filter { $0.isDeletable }.map { $0.id } })
+        Set(engine.repos.flatMap { repo in engine.branches(for: repo).filter { $0.isDeletable(unmergedUnlocked: allowUnmergedDelete) }.map { $0.id } })
     }
 
     private var staleRepoIDs: Set<String> {
@@ -242,8 +245,8 @@ struct GitCleanupView: View {
                         }
                     }
                     ForEach(brs) { entry in
-                        BranchRow(entry: entry, isSelected: selectedBranchIDs.contains(entry.id), hasError: engine.rowErrors[entry.id]) {
-                            if entry.isDeletable {
+                        BranchRow(entry: entry, isSelected: selectedBranchIDs.contains(entry.id), hasError: engine.rowErrors[entry.id], allowUnmerged: allowUnmergedDelete) {
+                            if entry.isDeletable(unmergedUnlocked: allowUnmergedDelete) {
                                 if selectedBranchIDs.contains(entry.id) { selectedBranchIDs.remove(entry.id) } else { selectedBranchIDs.insert(entry.id) }
                             }
                         }
@@ -262,7 +265,7 @@ struct GitCleanupView: View {
     }
 
     private var selectedDeletableBranches: [BranchEntry] {
-        engine.selectedBranches(selectedBranchIDs).filter { $0.isDeletable }
+        engine.selectedBranches(selectedBranchIDs).filter { $0.isDeletable(unmergedUnlocked: allowUnmergedDelete) }
     }
 
     private var selectedStaleRepos: [GitRepoInfo] {
@@ -371,15 +374,22 @@ struct GitCleanupView: View {
 
     private var branchConfirmSheet: some View {
         let entries = selectedDeletableBranches
+        let unmergedCount = entries.filter { !$0.isMergedIntoDefault && !$0.mergedViaSquash }.count
         return StandardSheetView(
             title: String(localized: "Delete \(String(entries.count)) branches?"),
             width: 440,
-            height: 280,
+            height: unmergedCount > 0 ? 320 : 280,
             onClose: { showBranchConfirm = false }
         ) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(String(localized: "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."))
-                    .font(.callout)
+                if unmergedCount > 0 {
+                    Text(String(localized: "\(String(unmergedCount)) of them are not merged anywhere. Deleting those branches loses their commits permanently."))
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                } else {
+                    Text(String(localized: "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."))
+                        .font(.callout)
+                }
                 Text(String(localized: "Branches: \(String(entries.map(\.name).joined(separator: ", ")))"))
                     .font(.callout)
             }
@@ -388,9 +398,10 @@ struct GitCleanupView: View {
                 Button(String(localized: "Cancel")) { showBranchConfirm = false }
                 Button(String(localized: "Delete \(String(entries.count)) Branches")) {
                     let toDelete = entries
+                    let unmergedOK = unmergedCount > 0
                     showBranchConfirm = false
                     Task {
-                        await engine.deleteBranches(toDelete)
+                        await engine.deleteBranches(toDelete, allowUnmerged: unmergedOK)
                         selectedBranchIDs = []
                     }
                 }
@@ -580,14 +591,19 @@ struct BranchRow: View {
     let entry: BranchEntry
     let isSelected: Bool
     let hasError: String?
+    let allowUnmerged: Bool
     let onToggle: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @State private var showDetail = false
 
+    private var selectable: Bool {
+        entry.isDeletable(unmergedUnlocked: allowUnmerged)
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(entry.isDeletable ? (isSelected ? Color.accentColor : ThemeColors.shared(for: colorScheme).secondaryText) : ThemeColors.shared(for: colorScheme).secondaryText.opacity(0.4))
+                .foregroundStyle(selectable ? (isSelected ? Color.accentColor : ThemeColors.shared(for: colorScheme).secondaryText) : ThemeColors.shared(for: colorScheme).secondaryText.opacity(0.4))
                 .onTapGesture { onToggle() }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -607,6 +623,9 @@ struct BranchRow: View {
                     }
                     if entry.checkedOutInWorktree {
                         badge(String(localized: "checked out"), color: .orange)
+                    }
+                    if !entry.isDefault && !entry.isMergedIntoDefault && !entry.mergedViaSquash {
+                        badge(String(localized: "unmerged"), color: .orange)
                     }
                 }
                 HStack(spacing: 8) {

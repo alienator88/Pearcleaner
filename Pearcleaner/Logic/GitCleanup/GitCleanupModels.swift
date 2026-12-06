@@ -52,10 +52,16 @@ struct BranchEntry: Identifiable, Hashable {
     let commitCount: Int
     // mergedIntoDefault covers normal merges (tip is an ancestor of the
     // default branch). Squash merges never satisfy that, so the patch check
-    // below is the only signal for them: safe because the content is already
-    // in the default branch, unlike a stale remote ref on its own.
+    // below is the other safe signal: the content is already in the default
+    // branch. Unmerged branches stay locked unless the user opts in, because
+    // deleting them with -D loses commits that exist nowhere else.
     var isDeletable: Bool {
         !isDefault && !checkedOutInWorktree
             && (isMergedIntoDefault || mergedViaSquash)
+    }
+
+    func isDeletable(unmergedUnlocked: Bool) -> Bool {
+        if isDefault || checkedOutInWorktree { return false }
+        return isMergedIntoDefault || mergedViaSquash || unmergedUnlocked
     }
 }

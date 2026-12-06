@@ -39,7 +39,7 @@ protocol GitCleanupServicing {
     func loadWorktrees(repo: GitRepoInfo) async throws -> [WorktreeEntry]
     func loadBranches(repo: GitRepoInfo) async throws -> [BranchEntry]
     func removeWorktree(_ entry: WorktreeEntry, force: Bool) async throws
-    func deleteBranch(_ entry: BranchEntry) async throws
+    func deleteBranch(_ entry: BranchEntry, allowUnmerged: Bool) async throws
     func pruneWorktrees(repo: GitRepoInfo) async throws
 }
 
@@ -399,8 +399,8 @@ final class GitCleanupService: GitCleanupServicing {
         }
     }
 
-    func deleteBranch(_ entry: BranchEntry) async throws {
-        guard !entry.isDefault, !entry.checkedOutInWorktree, entry.isMergedIntoDefault || entry.mergedViaSquash else {
+    func deleteBranch(_ entry: BranchEntry, allowUnmerged: Bool = false) async throws {
+        guard entry.isDeletable(unmergedUnlocked: allowUnmerged) else {
             throw GitCleanupError.branchProtected(entry.name)
         }
         // -d only for normal merges: git refuses unmerged branches, never -D.
@@ -408,8 +408,10 @@ final class GitCleanupService: GitCleanupServicing {
         // already in the default branch, so -D is safe for them.
         if entry.mergedViaSquash && !entry.isMergedIntoDefault {
             _ = try await runGit(["branch", "-D", entry.name], cwd: URL(fileURLWithPath: entry.repoID))
-        } else {
+        } else if entry.isMergedIntoDefault {
             _ = try await runGit(["branch", "-d", entry.name], cwd: URL(fileURLWithPath: entry.repoID))
+        } else {
+            _ = try await runGit(["branch", "-D", entry.name], cwd: URL(fileURLWithPath: entry.repoID))
         }
     }
 

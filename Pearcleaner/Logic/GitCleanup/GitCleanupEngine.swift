@@ -91,10 +91,10 @@ final class GitCleanupEngine: ObservableObject {
         await reloadAll()
     }
 
-    func deleteBranches(_ entries: [BranchEntry]) async {
+    func deleteBranches(_ entries: [BranchEntry], allowUnmerged: Bool = false) async {
         for entry in entries {
             do {
-                try await service.deleteBranch(entry)
+                try await service.deleteBranch(entry, allowUnmerged: allowUnmerged)
                 rowErrors[entry.id] = nil
             } catch {
                 rowErrors[entry.id] = error.localizedDescription

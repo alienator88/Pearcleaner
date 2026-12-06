@@ -281,6 +281,15 @@ final class GitCleanupServiceTests {
         }
         let after2 = try await service.loadBranches(repo: repoInfo(repo))
         #expect(after2.contains { $0.name == "half-merged" })
+
+        // unmerged deletion stays opt-in: default and checked-out branches
+        // never unlock, unmerged ones do with the explicit flag
+        #expect(half.isDeletable(unmergedUnlocked: true))
+        let main2 = after2.first { $0.name == "main" }!
+        #expect(!main2.isDeletable(unmergedUnlocked: true))
+        try await service.deleteBranch(half, allowUnmerged: true)
+        let after3 = try await service.loadBranches(repo: repoInfo(repo))
+        #expect(!after3.contains { $0.name == "half-merged" })
     }
 
     @Test func deleteBranchMergedUnmergedDefaultCheckedOut() async throws {
