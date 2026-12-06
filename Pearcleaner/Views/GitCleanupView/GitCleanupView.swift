@@ -5,6 +5,8 @@
 
 import SwiftUI
 import AlinFoundation
+// NSEvent reads live modifier flags for shift+click range selection
+import AppKit
 
 struct GitCleanupView: View {
     @EnvironmentObject private var engine: GitCleanupEngine
@@ -24,6 +26,7 @@ struct GitCleanupView: View {
     @State private var allowUnmergedDelete = false
     @State private var branchFilter: BranchFilter = .all
     @State private var pairedWorktreeIDs: Set<String> = []
+    @State private var lastSelectedRowID: String? = nil
     @State private var showError = false
     @State private var errorMessage = ""
 
@@ -86,6 +89,7 @@ struct GitCleanupView: View {
             }
             Spacer()
             if !engine.repos.isEmpty {
+                selectButtons
                 filterMenu
             }
             if !engine.repos.isEmpty {
@@ -95,7 +99,6 @@ struct GitCleanupView: View {
                     .disabled(engine.isOperating)
                     .help(String(localized: "Unlocks branches not merged into the default branch. Their commits are lost permanently when deleted."))
             }
-            selectMenu
             if engine.repos.isEmpty && !engine.isScanning {
                 Picker(String(localized: "Scan depth"), selection: $depth) {
                     ForEach(1...6, id: \.self) { level in
@@ -122,30 +125,38 @@ struct GitCleanupView: View {
         .padding(.vertical, 10)
     }
 
-    private var selectMenu: some View {
-        Menu {
-            Button(String(localized: "Select deletable branches")) {
+    private var selectButtons: some View {
+        HStack(spacing: 6) {
+            Button {
                 for repo in engine.repos {
                     for branch in engine.branches(for: repo) where isBranchSelectable(branch) {
                         selectBranchWithPair(branch)
                     }
                 }
+            } label: {
+                Text(String(localized: "Deletable"))
             }
-            .disabled(deletableBranchIDs.isEmpty)
-            Button(String(localized: "Select prunable entries")) {
+            .buttonStyle(SimpleButtonStyle(icon: "scissors", label: String(localized: "Deletable"), help: String(localized: "Select deletable branches")))
+            .disabled(deletableBranchIDs.isEmpty || engine.isOperating)
+            Button {
                 selectedStaleRepoIDs = staleRepoIDs
+            } label: {
+                Text(String(localized: "Prunable"))
             }
-            .disabled(staleRepoIDs.isEmpty)
-            Button(String(localized: "Clear selection")) {
+            .buttonStyle(SimpleButtonStyle(icon: "gobackward.minus", label: String(localized: "Prunable"), help: String(localized: "Select prunable entries")))
+            .disabled(staleRepoIDs.isEmpty || engine.isOperating)
+            Button {
                 selectedWorktreeIDs = []
                 selectedBranchIDs = []
                 selectedStaleRepoIDs = []
                 pairedWorktreeIDs = []
+                lastSelectedRowID = nil
+            } label: {
+                Text(String(localized: "Clear"))
             }
-        } label: {
-            Label(String(localized: "Select"), systemImage: "checkmark.circle")
+            .buttonStyle(SimpleButtonStyle(icon: "xmark.circle", label: String(localized: "Clear"), help: String(localized: "Clear selection")))
+            .disabled((selectedWorktreeIDs.isEmpty && selectedBranchIDs.isEmpty && selectedStaleRepoIDs.isEmpty) || engine.isOperating)
         }
-        .disabled(engine.repos.isEmpty || engine.isOperating)
     }
 
     private var filterMenu: some View {
@@ -189,6 +200,51 @@ struct GitCleanupView: View {
             }
         } else {
             selectBranchWithPair(entry)
+        }
+    }
+
+    private func selectableRowIDs(repo: GitRepoInfo) -> [String] {
+        // Visible row order: worktrees, then branches passing the filter.
+        // Only selectable rows participate in shift ranges; grey rows inside
+        // the range are skipped, not selected.
+        let wt = engine.worktrees(for: repo).filter { $0.isRemovable }.map { $0.id }
+        let br = engine.branches(for: repo).filter { branchFilter.matches($0) && isBranchSelectable($0) }.map { $0.id }
+        return wt + br
+    }
+
+    private func toggleRowRange(_ id: String, repo: GitRepoInfo) {
+        let ids = selectableRowIDs(repo: repo)
+        guard ids.contains(id) else { return }
+        if let anchor = lastSelectedRowID, anchor != id,
+           let from = ids.firstIndex(of: anchor), let to = ids.firstIndex(of: id) {
+            let range = ids[min(from, to)...max(from, to)]
+            for rowID in range {
+                if let wt = engine.worktrees(for: repo).first(where: { $0.id == rowID }) {
+                    selectedWorktreeIDs.insert(wt.id)
+                } else if let branch = engine.branches(for: repo).first(where: { $0.id == rowID }) {
+                    selectBranchWithPair(branch)
+                }
+            }
+        } else {
+            toggleRow(id, repo: repo)
+        }
+        lastSelectedRowID = id
+    }
+
+    private func handleRowTap(_ id: String, repo: GitRepoInfo) {
+        if NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.shift) {
+            toggleRowRange(id, repo: repo)
+        } else {
+            toggleRow(id, repo: repo)
+            lastSelectedRowID = id
+        }
+    }
+
+    private func toggleRow(_ id: String, repo: GitRepoInfo) {
+        if let wt = engine.worktrees(for: repo).first(where: { $0.id == id }) {
+            if selectedWorktreeIDs.contains(id) { selectedWorktreeIDs.remove(id) } else { selectedWorktreeIDs.insert(id) }
+        } else if let branch = engine.branches(for: repo).first(where: { $0.id == id }) {
+            toggleBranch(branch)
         }
     }
 
@@ -303,13 +359,15 @@ struct GitCleanupView: View {
                     ForEach(wts) { entry in
                         WorktreeRow(entry: entry, isSelected: selectedWorktreeIDs.contains(entry.id), hasError: engine.rowErrors[entry.id]) {
                             if entry.isRemovable {
-                                if selectedWorktreeIDs.contains(entry.id) { selectedWorktreeIDs.remove(entry.id) } else { selectedWorktreeIDs.insert(entry.id) }
+                                handleRowTap(entry.id, repo: repo)
                             }
                         }
                     }
                     ForEach(brs) { entry in
                         BranchRow(entry: entry, isSelected: selectedBranchIDs.contains(entry.id), hasError: engine.rowErrors[entry.id], selectable: isBranchSelectable(entry), paired: pairedWorktreeID(for: entry) != nil) {
-                            toggleBranch(entry)
+                            if isBranchSelectable(entry) {
+                                handleRowTap(entry.id, repo: repo)
+                            }
                         }
                     }
                 }
