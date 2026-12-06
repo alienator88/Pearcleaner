@@ -197,7 +197,8 @@ final class HomebrewViewInteractionTests: XCTestCase {
                 onUpdateAll: nil,
                 colorScheme: .light,
                 showOnlyInstalledOnRequest: .constant(false),
-                sortOption: .constant(.date)
+                sortOption: .constant(.date),
+                sortDirection: .constant(.descending)
             ),
             manager: manager
         )
