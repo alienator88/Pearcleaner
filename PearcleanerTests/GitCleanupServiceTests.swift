@@ -407,6 +407,176 @@ final class GitCleanupServiceTests {
         #expect(mainBranch.commitCount >= 1)
     }
 
+    // MARK: - BranchSort
+
+    private func entry(_ name: String, isDefault: Bool = false, lastCommitDate: Date?) -> BranchEntry {
+        BranchEntry(
+            id: "r/\(name)", repoID: "r", name: name, isDefault: isDefault,
+            isMergedIntoDefault: !isDefault, aheadOfDefault: 0, behindDefault: 0,
+            checkedOutInWorktree: false, mergedViaSquash: false,
+            lastCommitDate: lastCommitDate, lastCommitAuthor: nil,
+            lastCommitSubject: nil, creationDate: nil, committer: nil,
+            committerEmail: nil, commitCount: 1
+        )
+    }
+
+    @Test func branchSortNameIsPassthrough() {
+        let entries = [
+            entry("b", lastCommitDate: Date(timeIntervalSince1970: 3)),
+            entry("a", lastCommitDate: Date(timeIntervalSince1970: 1)),
+        ]
+        #expect(BranchSort.name.sorted(entries).map(\.name) == ["b", "a"])
+        #expect(BranchSort.allCases.map(\.id) == ["name", "lastCommit", "checkout"])
+        #expect(!BranchSort.name.localizedName.isEmpty)
+        #expect(!BranchSort.lastCommit.localizedName.isEmpty)
+    }
+
+    @Test func branchSortLastCommitDefaultsDescendingAndDeterministic() {
+        let d1 = Date(timeIntervalSince1970: 100)
+        let d2 = Date(timeIntervalSince1970: 200)
+        let d3 = Date(timeIntervalSince1970: 300)
+        let entries = [
+            entry("old", lastCommitDate: d1),
+            entry("main", isDefault: true, lastCommitDate: d1),
+            entry("nil-b", lastCommitDate: nil),
+            entry("fresh", lastCommitDate: d3),
+            entry("nil-a", lastCommitDate: nil),
+            entry("newest", lastCommitDate: d2),
+            entry("also-fresh", lastCommitDate: d3),
+        ]
+        #expect(BranchSort.lastCommit.sorted(entries).map(\.name) == ["main", "also-fresh", "fresh", "newest", "old", "nil-a", "nil-b"])
+    }
+
+    @Test func branchSortAppliesToServiceLoadedEntries() async throws {
+        let repo = try makeFixtureRepo()
+        try addMergedBranch(to: repo, name: "beta")
+        try runGit(["checkout", "-b", "alpha"], cwd: repo)
+        try runGit(["commit", "--allow-empty", "-m", "fresh work"], cwd: repo)
+        try runGit(["checkout", "main"], cwd: repo)
+
+        let entries = try await service.loadBranches(repo: repoInfo(repo))
+        let sorted = BranchSort.lastCommit.sorted(entries)
+        // real git dates are near-identical here, so pin the invariants:
+        // default first, deterministic name order among equal dates
+        #expect(sorted.first?.isDefault == true)
+        #expect(sorted.map(\.name) == BranchSort.lastCommit.sorted(sorted).map(\.name))
+        #expect(BranchSort.name.sorted(entries).map(\.name) == entries.map(\.name).sorted())
+    }
+
+    @Test func branchSortCheckoutCase() {
+        let entries = [
+            entry("main", isDefault: true, lastCommitDate: nil),
+            entry("feature", lastCommitDate: nil),
+            entry("alpha", lastCommitDate: nil),
+        ]
+        #expect(BranchSort.checkout.sorted(entries, checkoutBranch: "feature").map(\.name) == ["feature", "main", "alpha"])
+        // nil checkoutBranch: no pinned row, default first then name order
+        #expect(BranchSort.checkout.sorted(entries).map(\.name) == ["main", "alpha", "feature"])
+        // name and lastCommit ignore checkoutBranch
+        #expect(BranchSort.name.sorted(entries, checkoutBranch: "feature").map(\.name) == entries.map(\.name))
+        #expect(BranchSort.lastCommit.sorted(entries, checkoutBranch: "feature").map(\.name) == ["main", "alpha", "feature"])
+        #expect(!BranchSort.checkout.localizedName.isEmpty)
+    }
+
+    // MARK: - switchMainCheckout
+
+    @Test func switchMainCheckoutReturnsFolderToDefaultBranch() async throws {
+        let repo = try makeFixtureRepo()
+        try runGit(["checkout", "-b", "other"], cwd: repo)
+        try runGit(["commit", "--allow-empty", "-m", "other work"], cwd: repo)
+
+        let info = repoInfo(repo)
+        let before = try await service.loadWorktrees(repo: info)
+        let main = before.first { $0.isMainWorktree }!
+        #expect(main.branch == "other")
+
+        try await service.switchMainCheckout(main)
+        let after = try await service.loadWorktrees(repo: info)
+        #expect(after.first { $0.isMainWorktree }!.branch == "main")
+    }
+
+    @Test func switchMainCheckoutRefusesDirtyFolder() async throws {
+        let repo = try makeFixtureRepo()
+        try runGit(["checkout", "-b", "other"], cwd: repo)
+        try repo.appendingPathComponent("dirty.txt").writeToURLHelper("dirty\n")
+
+        let info = repoInfo(repo)
+        let before = try await service.loadWorktrees(repo: info)
+        let main = before.first { $0.isMainWorktree }!
+        #expect(main.dirtyFileCount > 0)
+        await #expect(throws: Error.self) { try await service.switchMainCheckout(main) }
+        let after = try await service.loadWorktrees(repo: info)
+        #expect(after.first { $0.isMainWorktree }!.branch == "other")
+    }
+
+    @Test func switchMainCheckoutRefusesAlreadyOnDefault() async throws {
+        let repo = try makeFixtureRepo()
+        let info = repoInfo(repo)
+        let main = try await service.loadWorktrees(repo: info).first { $0.isMainWorktree }!
+        await #expect(throws: Error.self) { try await service.switchMainCheckout(main) }
+    }
+
+    @Test func switchMainCheckoutRefusesLinkedWorktree() async throws {
+        let repo = try makeFixtureRepo()
+        try runGit(["checkout", "-b", "other"], cwd: repo)
+        let wt = try addWorktree(to: repo, name: "wt-linked", branch: "linked")
+        let info = repoInfo(repo)
+        let linked = try await service.loadWorktrees(repo: info).first { $0.path == resolved(wt) }
+        await #expect(throws: Error.self) { try await service.switchMainCheckout(linked!) }
+    }
+
+    @Test func switchMainCheckoutRecreatesMissingDefaultRef() async throws {
+        let repo = try makeFixtureRepo()
+        // record the default branch on a remote so it survives the local ref
+        let up = tempDir.appendingPathComponent("upstream.git")
+        try runGit(["init", "--bare", up.path], cwd: repo)
+        try runGit(["remote", "add", "origin", up.path], cwd: repo)
+        try runGit(["push", "origin", "main"], cwd: repo)
+        try runGit(["remote", "set-head", "origin", "main"], cwd: repo)
+        try runGit(["checkout", "-b", "other"], cwd: repo)
+        try runGit(["commit", "--allow-empty", "-m", "other work"], cwd: repo)
+        // main's local ref is gone, its commits survive via the remote
+        try runGit(["branch", "-D", "main"], cwd: repo)
+
+        let info = repoInfo(repo)
+        let before = try await service.loadWorktrees(repo: info)
+        let main = before.first { $0.isMainWorktree }!
+        try await service.switchMainCheckout(main)
+        let out = try runGit(["branch", "--show-current"], cwd: repo)
+        #expect(out.trimmingCharacters(in: .whitespacesAndNewlines) == "main")
+    }
+
+    @Test func switchMainCheckoutFailsWhenDefaultBranchUnknown() async throws {
+        // neither remote HEAD, main/master refs, nor HEAD resolve: the lookup
+        // falls through every candidate and returns nil
+        let bogus = WorktreeEntry(
+            id: "r/wt", repoID: "/nonexistent/git-cleanup-path", path: "/nonexistent/git-cleanup-path",
+            branch: "other", detachedSHA: nil, isMainWorktree: true, isStale: false,
+            dirtyFileCount: 0, sizeBytes: 0, lastCommitDate: nil, lastCommitAuthor: nil,
+            lastCommitSubject: nil, lastCommitCommitter: nil, lastCommitEmail: nil,
+            commitCount: 0, createdAt: nil
+        )
+        await #expect(throws: Error.self) { try await service.switchMainCheckout(bogus) }
+    }
+
+    @Test func switchMainCheckoutFallsBackToHEADForUnconventionalDefault() async throws {
+        // default branch is neither main/master nor behind a remote, so the
+        // lookup only finds it through HEAD
+        let repo = tempDir.appendingPathComponent("repo-trunk")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try runGit(["init", "-b", "trunk"], cwd: repo)
+        try runGit(["config", "user.email", "test@test.test"], cwd: repo)
+        try runGit(["config", "user.name", "Test"], cwd: repo)
+        try repo.appendingPathComponent("base.txt").writeToURLHelper("base\n")
+        try runGit(["add", "."], cwd: repo)
+        try runGit(["commit", "-m", "base commit"], cwd: repo)
+
+        let info = repoInfo(repo, defaultBranch: "trunk")
+        let main = try await service.loadWorktrees(repo: info).first { $0.isMainWorktree }!
+        // HEAD resolves to trunk, so the entry already sits on the default
+        await #expect(throws: Error.self) { try await service.switchMainCheckout(main) }
+    }
+
     private func cleanup() {
         try? FileManager.default.removeItem(at: tempDir)
     }

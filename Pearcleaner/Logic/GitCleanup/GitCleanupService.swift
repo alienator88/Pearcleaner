@@ -41,6 +41,7 @@ protocol GitCleanupServicing {
     func removeWorktree(_ entry: WorktreeEntry, force: Bool) async throws
     func deleteBranch(_ entry: BranchEntry, allowUnmerged: Bool) async throws
     func pruneWorktrees(repo: GitRepoInfo) async throws
+    func switchMainCheckout(_ entry: WorktreeEntry) async throws
 }
 
 final class GitCleanupService: GitCleanupServicing {
@@ -438,6 +439,57 @@ final class GitCleanupService: GitCleanupServicing {
 
     func pruneWorktrees(repo: GitRepoInfo) async throws {
         _ = try await runGit(["worktree", "prune"], cwd: URL(fileURLWithPath: repo.id))
+    }
+
+    func switchMainCheckout(_ entry: WorktreeEntry) async throws {
+        guard entry.isMainWorktree else { throw GitCleanupError.mainWorktreeProtected }
+        guard entry.dirtyFileCount == 0 else { throw GitCleanupError.dirtyWorktree(entry.path) }
+        guard let defaultBranch = defaultBranchName(repoID: entry.repoID) else {
+            throw GitCleanupError.gitFailed("no default branch found")
+        }
+        guard entry.branch != defaultBranch else {
+            throw GitCleanupError.gitFailed("already on \(defaultBranch)")
+        }
+        let cwd = URL(fileURLWithPath: entry.path)
+        // the branch ref may be gone (deleted while checked out elsewhere or
+        // straight after a branch cleanup), recreate it from the checkout
+        let refExists: Bool
+        do {
+            _ = try await runGit(["rev-parse", "--verify", "refs/heads/\(defaultBranch)"], cwd: cwd)
+            refExists = true
+        } catch {
+            refExists = false
+        }
+        if refExists {
+            _ = try await runGit(["switch", defaultBranch], cwd: cwd)
+        } else {
+            _ = try await runGit(["switch", "-c", defaultBranch], cwd: cwd)
+        }
+    }
+
+    private func defaultBranchName(repoID: String) -> String? {
+        let cwd = URL(fileURLWithPath: repoID)
+        // HEAD follows the current checkout, so it is only the last resort;
+        // prefer the configured remote HEAD, then conventional main/master
+        let candidates: [String] = [
+            "refs/remotes/origin/HEAD",
+            "refs/heads/main",
+            "refs/heads/master",
+        ]
+        for ref in candidates {
+            if let out = try? runGitSync(["symbolic-ref", "--short", ref], cwd: cwd) {
+                let name = out.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { return name.replacingOccurrences(of: "origin/", with: "") }
+            } else if ref.hasPrefix("refs/heads/"),
+                      let _ = try? runGitSync(["rev-parse", "--verify", ref], cwd: cwd) {
+                return String(ref.dropFirst("refs/heads/".count))
+            }
+        }
+        if let out = try? runGitSync(["symbolic-ref", "--short", "HEAD"], cwd: cwd) {
+            let name = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { return name }
+        }
+        return nil
     }
 
     // MARK: - Sizing

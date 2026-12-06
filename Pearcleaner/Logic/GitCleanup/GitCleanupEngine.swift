@@ -123,6 +123,23 @@ final class GitCleanupEngine: ObservableObject {
         await reload(repos: affected)
     }
 
+    func switchMainCheckout(_ entry: WorktreeEntry) async {
+        guard !isOperating else { return }
+        isOperating = true
+        defer {
+            isOperating = false
+            operationProgress = nil
+        }
+        operationProgress = String(localized: "Returning checkout to default branch…")
+        do {
+            try await service.switchMainCheckout(entry)
+            rowErrors[entry.id] = nil
+        } catch {
+            rowErrors[entry.id] = error.localizedDescription
+        }
+        await reload(repos: [entry.repoID])
+    }
+
     private func branchEntry(named name: String, repoID: String) async -> BranchEntry? {
         guard let repo = repos.first(where: { $0.id == repoID }) else { return nil }
         return branches[repo.id]?.first { $0.name == name }

@@ -65,3 +65,47 @@ struct BranchEntry: Identifiable, Hashable {
         return isMergedIntoDefault || mergedViaSquash || unmergedUnlocked
     }
 }
+
+// Sort order for the branch list in the Git Cleanup view. Lives here so the
+// coverage harness compiles it too.
+enum BranchSort: String, CaseIterable, Identifiable, Hashable {
+    case name
+    case lastCommit
+    case checkout
+
+    var id: String { rawValue }
+
+    var localizedName: String {
+        switch self {
+        case .name: String(localized: "Name")
+        case .lastCommit: String(localized: "Last commit")
+        case .checkout: String(localized: "Main checkout")
+        }
+    }
+
+    func sorted(_ entries: [BranchEntry], checkoutBranch: String? = nil) -> [BranchEntry] {
+        switch self {
+        case .name:
+            // already alphabetical from the service
+            return entries
+        case .checkout:
+            // branch checked out in the main folder first, then the default
+            // branch, then the rest in name order
+            return entries.filter { $0.name == checkoutBranch }
+                + entries.filter { $0.name != checkoutBranch && $0.isDefault }
+                + entries.filter { $0.name != checkoutBranch && !$0.isDefault }.sorted { $0.name < $1.name }
+        case .lastCommit:
+            return entries.sorted { a, b in
+                if a.isDefault != b.isDefault { return a.isDefault }
+                switch (a.lastCommitDate, b.lastCommitDate) {
+                case let (da?, db?):
+                    if da != db { return da > db }
+                case (nil, nil): break
+                case (nil, _): return false
+                default: return true
+                }
+                return a.name < b.name
+            }
+        }
+    }
+}
