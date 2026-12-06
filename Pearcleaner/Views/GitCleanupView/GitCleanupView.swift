@@ -21,6 +21,8 @@ struct GitCleanupView: View {
     @State private var showPruneConfirm = false
     @State private var forceRemove = false
     @State private var allowUnmergedDelete = false
+    @State private var branchFilter: BranchFilter = .all
+    @State private var pairedWorktreeIDs: Set<String> = []
     @State private var showError = false
     @State private var errorMessage = ""
 
@@ -32,6 +34,9 @@ struct GitCleanupView: View {
                 emptyState
             } else {
                 tableArea
+                if engine.isOperating {
+                    operationBar
+                }
                 if !engine.repos.isEmpty {
                     actionBar
                 }
@@ -79,6 +84,16 @@ struct GitCleanupView: View {
                 }
             }
             Spacer()
+            if !engine.repos.isEmpty {
+                filterMenu
+            }
+            if !engine.repos.isEmpty {
+                Toggle(String(localized: "Allow deleting unmerged branches"), isOn: $allowUnmergedDelete)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(engine.isOperating)
+                    .help(String(localized: "Unlocks branches not merged into the default branch. Their commits are lost permanently when deleted."))
+            }
             selectMenu
             if engine.repos.isEmpty && !engine.isScanning {
                 Picker(String(localized: "Scan depth"), selection: $depth) {
@@ -109,7 +124,11 @@ struct GitCleanupView: View {
     private var selectMenu: some View {
         Menu {
             Button(String(localized: "Select deletable branches")) {
-                selectedBranchIDs = deletableBranchIDs
+                for repo in engine.repos {
+                    for branch in engine.branches(for: repo) where isBranchSelectable(branch) {
+                        selectBranchWithPair(branch)
+                    }
+                }
             }
             .disabled(deletableBranchIDs.isEmpty)
             Button(String(localized: "Select prunable entries")) {
@@ -120,17 +139,60 @@ struct GitCleanupView: View {
                 selectedWorktreeIDs = []
                 selectedBranchIDs = []
                 selectedStaleRepoIDs = []
+                pairedWorktreeIDs = []
             }
-            Divider()
-            Toggle(String(localized: "Allow deleting unmerged branches"), isOn: $allowUnmergedDelete)
         } label: {
             Label(String(localized: "Select"), systemImage: "checkmark.circle")
         }
+        .disabled(engine.repos.isEmpty || engine.isOperating)
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            Picker(String(localized: "Filter"), selection: $branchFilter) {
+                ForEach(BranchFilter.allCases) { filter in
+                    Text(filter.localizedName).tag(filter)
+                }
+            }
+        } label: {
+            Label(String(localized: "Filter"), systemImage: "line.3.horizontal.decrease.circle")
+        }
+        .fixedSize()
         .disabled(engine.repos.isEmpty)
     }
 
+    private func isBranchSelectable(_ entry: BranchEntry) -> Bool {
+        !entry.isDefault && (entry.isMergedIntoDefault || entry.mergedViaSquash || allowUnmergedDelete)
+    }
+
+    private func pairedWorktreeID(for branch: BranchEntry) -> String? {
+        guard let repo = engine.repos.first(where: { $0.id == branch.repoID }) else { return nil }
+        return engine.worktrees(for: repo).first { $0.branch == branch.name && $0.isRemovable }?.id
+    }
+
+    private func selectBranchWithPair(_ branch: BranchEntry) {
+        selectedBranchIDs.insert(branch.id)
+        if let wtID = pairedWorktreeID(for: branch), !selectedWorktreeIDs.contains(wtID) {
+            selectedWorktreeIDs.insert(wtID)
+            pairedWorktreeIDs.insert(wtID)
+        }
+    }
+
+    private func toggleBranch(_ entry: BranchEntry) {
+        guard isBranchSelectable(entry) else { return }
+        if selectedBranchIDs.contains(entry.id) {
+            selectedBranchIDs.remove(entry.id)
+            if let wtID = pairedWorktreeID(for: entry), pairedWorktreeIDs.contains(wtID) {
+                selectedWorktreeIDs.remove(wtID)
+                pairedWorktreeIDs.remove(wtID)
+            }
+        } else {
+            selectBranchWithPair(entry)
+        }
+    }
+
     private var deletableBranchIDs: Set<String> {
-        Set(engine.repos.flatMap { repo in engine.branches(for: repo).filter { $0.isDeletable(unmergedUnlocked: allowUnmergedDelete) }.map { $0.id } })
+        Set(engine.repos.flatMap { repo in engine.branches(for: repo).filter { isBranchSelectable($0) }.map { $0.id } })
     }
 
     private var staleRepoIDs: Set<String> {
@@ -194,7 +256,7 @@ struct GitCleanupView: View {
 
     private func repoSection(_ repo: GitRepoInfo) -> some View {
         let wts = engine.worktrees(for: repo)
-        let brs = engine.branches(for: repo)
+        let brs = engine.branches(for: repo).filter { branchFilter.matches($0) }
         let collapsed = collapsedRepos.contains(repo.id)
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -245,10 +307,8 @@ struct GitCleanupView: View {
                         }
                     }
                     ForEach(brs) { entry in
-                        BranchRow(entry: entry, isSelected: selectedBranchIDs.contains(entry.id), hasError: engine.rowErrors[entry.id], allowUnmerged: allowUnmergedDelete) {
-                            if entry.isDeletable(unmergedUnlocked: allowUnmergedDelete) {
-                                if selectedBranchIDs.contains(entry.id) { selectedBranchIDs.remove(entry.id) } else { selectedBranchIDs.insert(entry.id) }
-                            }
+                        BranchRow(entry: entry, isSelected: selectedBranchIDs.contains(entry.id), hasError: engine.rowErrors[entry.id], selectable: isBranchSelectable(entry), paired: pairedWorktreeID(for: entry) != nil) {
+                            toggleBranch(entry)
                         }
                     }
                 }
@@ -258,6 +318,21 @@ struct GitCleanupView: View {
         }
     }
 
+    private var operationBar: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+            Text(engine.operationProgress ?? "")
+                .font(.callout)
+                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                .lineLimit(1)
+            Spacer()
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 6)
+        .background(ThemeColors.shared(for: colorScheme).primaryBG)
+    }
+
     // MARK: - Action bar
 
     private var selectedRemovableWorktrees: [WorktreeEntry] {
@@ -265,7 +340,7 @@ struct GitCleanupView: View {
     }
 
     private var selectedDeletableBranches: [BranchEntry] {
-        engine.selectedBranches(selectedBranchIDs).filter { $0.isDeletable(unmergedUnlocked: allowUnmergedDelete) }
+        engine.selectedBranches(selectedBranchIDs).filter { isBranchSelectable($0) }
     }
 
     private var selectedStaleRepos: [GitRepoInfo] {
@@ -281,21 +356,21 @@ struct GitCleanupView: View {
                 Text(String(localized: "Delete \(String(selectedDeletableBranches.count)) Branches…"))
             }
             .buttonStyle(SimpleButtonStyle(icon: "scissors", label: String(localized: "Delete \(String(selectedDeletableBranches.count)) Branches…"), help: String(localized: "Delete the selected merged branches")))
-            .disabled(selectedDeletableBranches.isEmpty)
+            .disabled(selectedDeletableBranches.isEmpty || engine.isOperating)
             Button {
                 showWorktreeConfirm = true
             } label: {
                 Text(String(localized: "Remove \(String(selectedRemovableWorktrees.count)) Worktrees…"))
             }
             .buttonStyle(SimpleButtonStyle(icon: "trash", label: String(localized: "Remove \(String(selectedRemovableWorktrees.count)) Worktrees…"), help: String(localized: "Remove the selected worktree folders")))
-            .disabled(selectedRemovableWorktrees.isEmpty)
+            .disabled(selectedRemovableWorktrees.isEmpty || engine.isOperating)
             Button {
                 showPruneConfirm = true
             } label: {
                 Text(String(localized: "Prune"))
             }
             .buttonStyle(SimpleButtonStyle(icon: "gobackward.minus", label: String(localized: "Prune"), help: String(localized: "Prune stale worktree metadata entries")))
-            .disabled(selectedStaleRepos.isEmpty)
+            .disabled(selectedStaleRepos.isEmpty || engine.isOperating)
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 10)
@@ -375,10 +450,11 @@ struct GitCleanupView: View {
     private var branchConfirmSheet: some View {
         let entries = selectedDeletableBranches
         let unmergedCount = entries.filter { !$0.isMergedIntoDefault && !$0.mergedViaSquash }.count
+        let pairCount = Set(entries.compactMap { pairedWorktreeID(for: $0) }).count
         return StandardSheetView(
             title: String(localized: "Delete \(String(entries.count)) branches?"),
             width: 440,
-            height: unmergedCount > 0 ? 320 : 280,
+            height: (unmergedCount > 0 ? 320 : 280) + (pairCount > 0 ? 40 : 0),
             onClose: { showBranchConfirm = false }
         ) {
             VStack(alignment: .leading, spacing: 10) {
@@ -390,6 +466,11 @@ struct GitCleanupView: View {
                     Text(String(localized: "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."))
                         .font(.callout)
                 }
+                if pairCount > 0 {
+                    Text(String(localized: "\(String(pairCount)) of them are checked out in a worktree. The worktree folder is removed together with the branch."))
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                }
                 Text(String(localized: "Branches: \(String(entries.map(\.name).joined(separator: ", ")))"))
                     .font(.callout)
             }
@@ -399,10 +480,16 @@ struct GitCleanupView: View {
                 Button(String(localized: "Delete \(String(entries.count)) Branches")) {
                     let toDelete = entries
                     let unmergedOK = unmergedCount > 0
+                    let pairIDs = Set(toDelete.compactMap { pairedWorktreeID(for: $0) })
+                    let pairEntries = engine.selectedWorktrees(pairIDs).filter { $0.isRemovable }
                     showBranchConfirm = false
                     Task {
+                        if !pairEntries.isEmpty {
+                            await engine.removeWorktrees(pairEntries, force: false)
+                        }
                         await engine.deleteBranches(toDelete, allowUnmerged: unmergedOK)
                         selectedBranchIDs = []
+                        pairedWorktreeIDs = []
                     }
                 }
                 .disabled(entries.isEmpty)
@@ -443,7 +530,7 @@ struct GitCleanupView: View {
                     let toPrune = repos
                     showPruneConfirm = false
                     Task {
-                        for repo in toPrune { await engine.prune(repo: repo) }
+                        await engine.prune(repos: toPrune)
                         selectedStaleRepoIDs = []
                     }
                 }
@@ -492,9 +579,17 @@ struct WorktreeRow: View {
                 .onTapGesture { onToggle() }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Image(systemName: "folder")
-                        .font(.caption)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                    ZStack {
+                        Image(systemName: "folder")
+                            .font(.caption)
+                            .foregroundStyle(entry.isMainWorktree ? ThemeColors.shared(for: colorScheme).accent : ThemeColors.shared(for: colorScheme).secondaryText)
+                        if !entry.isMainWorktree {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.system(size: 6))
+                                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                                .offset(x: 1, y: -2)
+                        }
+                    }
                     Text(entry.path)
                         .font(.callout)
                         .lineLimit(1)
@@ -591,14 +686,11 @@ struct BranchRow: View {
     let entry: BranchEntry
     let isSelected: Bool
     let hasError: String?
-    let allowUnmerged: Bool
+    let selectable: Bool
+    let paired: Bool
     let onToggle: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @State private var showDetail = false
-
-    private var selectable: Bool {
-        entry.isDeletable(unmergedUnlocked: allowUnmerged)
-    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -623,6 +715,9 @@ struct BranchRow: View {
                     }
                     if entry.checkedOutInWorktree {
                         badge(String(localized: "checked out"), color: .orange)
+                    }
+                    if paired {
+                        badge(String(localized: "has worktree"), color: .blue)
                     }
                     if !entry.isDefault && !entry.isMergedIntoDefault && !entry.mergedViaSquash {
                         badge(String(localized: "unmerged"), color: .orange)
@@ -697,5 +792,37 @@ struct BranchRow: View {
         }
         .frame(width: 300, alignment: .leading)
         .padding()
+    }
+}
+
+// MARK: - Branch filter
+
+enum BranchFilter: String, CaseIterable, Identifiable, Hashable {
+    case all
+    case defaultBranch
+    case merged
+    case unmerged
+    case checkedOut
+
+    var id: String { rawValue }
+
+    var localizedName: String {
+        switch self {
+        case .all: String(localized: "All")
+        case .defaultBranch: String(localized: "default branch")
+        case .merged: String(localized: "merged")
+        case .unmerged: String(localized: "unmerged")
+        case .checkedOut: String(localized: "checked out")
+        }
+    }
+
+    func matches(_ entry: BranchEntry) -> Bool {
+        switch self {
+        case .all: true
+        case .defaultBranch: entry.isDefault
+        case .merged: entry.isMergedIntoDefault || entry.mergedViaSquash
+        case .unmerged: !entry.isDefault && !entry.isMergedIntoDefault && !entry.mergedViaSquash
+        case .checkedOut: entry.checkedOutInWorktree
+        }
     }
 }

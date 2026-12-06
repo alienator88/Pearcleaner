@@ -321,6 +321,29 @@ final class GitCleanupServiceTests {
         }
     }
 
+    @Test func deleteBranchSucceedsAfterPairedWorktreeRemoved() async throws {
+        let repo = try makeFixtureRepo()
+        try addMergedBranch(to: repo, name: "merged-wt")
+        try runGit(["worktree", "add", tempDir.appendingPathComponent("wt-paired").path, "merged-wt"], cwd: repo)
+        let info = repoInfo(repo)
+
+        // snapshot taken while the branch is checked out: locked
+        let entries = try await service.loadBranches(repo: info)
+        let branch = entries.first { $0.name == "merged-wt" }!
+        #expect(branch.checkedOutInWorktree)
+        await #expect(throws: (any Error).self) {
+            try await service.deleteBranch(branch)
+        }
+
+        // the view removes the paired worktree first, then deletes the branch
+        let worktrees = try await service.loadWorktrees(repo: info)
+        try await service.removeWorktree(worktrees.first { $0.branch == "merged-wt" }!, force: false)
+        try await service.deleteBranch(branch)
+
+        let after = try await service.loadBranches(repo: info)
+        #expect(!after.contains { $0.name == "merged-wt" })
+    }
+
     // MARK: - pruneWorktrees
 
     @Test func pruneClearsStaleAdminEntry() async throws {

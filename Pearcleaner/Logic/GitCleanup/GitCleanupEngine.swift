@@ -18,6 +18,8 @@ final class GitCleanupEngine: ObservableObject {
     @Published private(set) var lastScanFolder: URL? = nil
     @Published private(set) var rowErrors: [String: String] = [:]
     @Published private(set) var lastScanError: String? = nil
+    @Published private(set) var isOperating: Bool = false
+    @Published private(set) var operationProgress: String? = nil
 
     private let service: GitCleanupServicing
 
@@ -80,42 +82,72 @@ final class GitCleanupEngine: ObservableObject {
     // MARK: - Mutations
 
     func removeWorktrees(_ entries: [WorktreeEntry], force: Bool) async {
-        for entry in entries {
+        guard !isOperating else { return }
+        isOperating = true
+        defer {
+            isOperating = false
+            operationProgress = nil
+        }
+        var affected: Set<String> = []
+        for (index, entry) in entries.enumerated() {
+            operationProgress = String(localized: "Removing worktree \(String(index + 1)) of \(String(entries.count))…")
             do {
                 try await service.removeWorktree(entry, force: force)
                 rowErrors[entry.id] = nil
+                affected.insert(entry.repoID)
             } catch {
                 rowErrors[entry.id] = error.localizedDescription
             }
         }
-        await reloadAll()
+        await reload(repos: affected)
     }
 
     func deleteBranches(_ entries: [BranchEntry], allowUnmerged: Bool = false) async {
-        for entry in entries {
+        guard !isOperating else { return }
+        isOperating = true
+        defer {
+            isOperating = false
+            operationProgress = nil
+        }
+        var affected: Set<String> = []
+        for (index, entry) in entries.enumerated() {
+            operationProgress = String(localized: "Deleting branch \(String(index + 1)) of \(String(entries.count))…")
             do {
                 try await service.deleteBranch(entry, allowUnmerged: allowUnmerged)
                 rowErrors[entry.id] = nil
+                affected.insert(entry.repoID)
             } catch {
                 rowErrors[entry.id] = error.localizedDescription
             }
         }
-        await reloadAll()
+        await reload(repos: affected)
     }
 
-    func prune(repo: GitRepoInfo) async {
-        do {
-            try await service.pruneWorktrees(repo: repo)
-        } catch {
-            rowErrors[repo.id] = error.localizedDescription
+    func prune(repos: [GitRepoInfo]) async {
+        guard !isOperating else { return }
+        isOperating = true
+        defer {
+            isOperating = false
+            operationProgress = nil
         }
-        await reloadAll()
+        var affected: Set<String> = []
+        for (index, repo) in repos.enumerated() {
+            operationProgress = String(localized: "Pruning repository \(String(index + 1)) of \(String(repos.count))…")
+            do {
+                try await service.pruneWorktrees(repo: repo)
+                affected.insert(repo.id)
+            } catch {
+                rowErrors[repo.id] = error.localizedDescription
+            }
+        }
+        await reload(repos: affected)
     }
 
-    private func reloadAll() async {
-        var wt: [String: [WorktreeEntry]] = [:]
-        var br: [String: [BranchEntry]] = [:]
-        for repo in repos {
+    private func reload(repos affected: Set<String>) async {
+        guard !affected.isEmpty else { return }
+        var wt = worktrees
+        var br = branches
+        for repo in self.repos where affected.contains(repo.id) {
             if let entries = try? await service.loadWorktrees(repo: repo) {
                 wt[repo.id] = entries
             }

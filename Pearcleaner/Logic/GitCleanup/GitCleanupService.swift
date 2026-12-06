@@ -292,6 +292,17 @@ final class GitCleanupService: GitCleanupServicing {
         return map
     }
 
+    private func isBranchCheckedOut(_ name: String, repo: URL) async -> Bool {
+        guard let out = try? await runGit(["worktree", "list", "--porcelain"], cwd: repo) else { return false }
+        for line in out.split(separator: "\n").map(String.init) {
+            if line.hasPrefix("branch ") {
+                let branch = String(line.dropFirst("branch ".count)).replacingOccurrences(of: "refs/heads/", with: "")
+                if branch == name { return true }
+            }
+        }
+        return false
+    }
+
     private func dirtyFileCount(_ dir: URL) -> Int {
         guard let out = try? runGitSync(["status", "--porcelain"], cwd: dir) else { return 0 }
         return out.split(separator: "\n").filter { !$0.isEmpty }.count
@@ -400,7 +411,11 @@ final class GitCleanupService: GitCleanupServicing {
     }
 
     func deleteBranch(_ entry: BranchEntry, allowUnmerged: Bool = false) async throws {
-        guard entry.isDeletable(unmergedUnlocked: allowUnmerged) else {
+        // Live checkout check: the scan snapshot may be stale when the paired
+        // worktree was removed in the same batch just before this call.
+        let stillCheckedOut = await isBranchCheckedOut(entry.name, repo: URL(fileURLWithPath: entry.repoID))
+        guard !entry.isDefault && !stillCheckedOut
+            && (entry.isMergedIntoDefault || entry.mergedViaSquash || allowUnmerged) else {
             throw GitCleanupError.branchProtected(entry.name)
         }
         // -d only for normal merges: git refuses unmerged branches, never -D.
