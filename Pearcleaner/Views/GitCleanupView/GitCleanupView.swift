@@ -21,10 +21,12 @@ struct GitCleanupView: View {
     @State private var showWorktreeConfirm = false
     @State private var showBranchConfirm = false
     @State private var showPruneConfirm = false
+    @State private var pendingReturnEntry: WorktreeEntry?
     @State private var forceRemove = false
     @State private var deleteWorktreeBranches = false
     @State private var allowUnmergedDelete = false
     @State private var branchFilter: BranchFilter = .all
+    @State private var branchSort: BranchSort = .name
     @State private var pairedWorktreeIDs: Set<String> = []
     @State private var lastSelectedRowID: String? = nil
     @State private var showError = false
@@ -50,6 +52,7 @@ struct GitCleanupView: View {
         .sheet(isPresented: $showWorktreeConfirm) { worktreeConfirmSheet }
         .sheet(isPresented: $showBranchConfirm) { branchConfirmSheet }
         .sheet(isPresented: $showPruneConfirm) { pruneConfirmSheet }
+        .sheet(item: $pendingReturnEntry) { returnConfirmSheet($0) }
         .alert(String(localized: "Error"), isPresented: $showError) {
             Button(String(localized: "OK"), role: .cancel) {}
         } message: {
@@ -91,6 +94,7 @@ struct GitCleanupView: View {
             if !engine.repos.isEmpty {
                 selectButtons
                 filterMenu
+                sortMenu
             }
             if !engine.repos.isEmpty {
                 Toggle(String(localized: "Allow deleting unmerged branches"), isOn: $allowUnmergedDelete)
@@ -173,6 +177,20 @@ struct GitCleanupView: View {
         .disabled(engine.repos.isEmpty)
     }
 
+    private var sortMenu: some View {
+        Menu {
+            Picker(String(localized: "Sort"), selection: $branchSort) {
+                ForEach(BranchSort.allCases) { sort in
+                    Text(sort.localizedName).tag(sort)
+                }
+            }
+        } label: {
+            Label(String(localized: "Sort"), systemImage: "arrow.up.arrow.down")
+        }
+        .fixedSize()
+        .disabled(engine.repos.isEmpty)
+    }
+
     private func isBranchSelectable(_ entry: BranchEntry) -> Bool {
         !entry.isDefault && (entry.isMergedIntoDefault || entry.mergedViaSquash || allowUnmergedDelete)
     }
@@ -208,7 +226,8 @@ struct GitCleanupView: View {
         // Only selectable rows participate in shift ranges; grey rows inside
         // the range are skipped, not selected.
         let wt = engine.worktrees(for: repo).filter { $0.isRemovable }.map { $0.id }
-        let br = engine.branches(for: repo).filter { branchFilter.matches($0) && isBranchSelectable($0) }.map { $0.id }
+        let checkoutBranch = engine.worktrees(for: repo).first { $0.isMainWorktree }?.branch
+        let br = branchSort.sorted(engine.branches(for: repo).filter { branchFilter.matches($0) && isBranchSelectable($0) }, checkoutBranch: checkoutBranch).map { $0.id }
         return wt + br
     }
 
@@ -313,7 +332,8 @@ struct GitCleanupView: View {
 
     private func repoSection(_ repo: GitRepoInfo) -> some View {
         let wts = engine.worktrees(for: repo)
-        let brs = engine.branches(for: repo).filter { branchFilter.matches($0) }
+        let mainBranch = wts.first { $0.isMainWorktree }?.branch
+        let brs = branchSort.sorted(engine.branches(for: repo).filter { branchFilter.matches($0) }, checkoutBranch: mainBranch)
         let collapsed = collapsedRepos.contains(repo.id)
         // branch name -> paired removable worktree id, built once per section
         // instead of scanning the worktree list for every branch row render
@@ -363,7 +383,7 @@ struct GitCleanupView: View {
             if !collapsed {
                 Group {
                     ForEach(wts) { entry in
-                        WorktreeRow(entry: entry, isSelected: selectedWorktreeIDs.contains(entry.id), hasError: engine.rowErrors[entry.id]) {
+                        WorktreeRow(entry: entry, isSelected: selectedWorktreeIDs.contains(entry.id), hasError: engine.rowErrors[entry.id], onReturn: returnClosure(for: entry, repo: repo), returnDisabled: engine.isOperating) {
                             if entry.isRemovable {
                                 handleRowTap(entry.id, repo: repo)
                             }
@@ -499,7 +519,44 @@ struct GitCleanupView: View {
                         deleteWorktreeBranches = false
                     }
                 }
-                .disabled(included.isEmpty)
+                .disabled(included.isEmpty || engine.isOperating)
+            }
+        }
+    }
+
+    private func returnClosure(for entry: WorktreeEntry, repo: GitRepoInfo) -> (() -> Void)? {
+        guard entry.isMainWorktree,
+              let defaultBranch = repo.defaultBranch,
+              entry.branch != defaultBranch else { return nil }
+        return { pendingReturnEntry = entry }
+    }
+
+    private func returnConfirmSheet(_ entry: WorktreeEntry) -> some View {
+        let defaultBranch = engine.repos.first { $0.id == entry.repoID }?.defaultBranch ?? ""
+        return StandardSheetView(
+            title: String(localized: "Return to \(String(defaultBranch))?"),
+            width: 460,
+            height: 300,
+            onClose: { pendingReturnEntry = nil }
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(String(localized: "The main checkout folder switches back to \(String(defaultBranch)). Nothing is deleted, the previous branch is untouched and stays selectable."))
+                    .font(.callout)
+                Text(String(localized: "Uncommitted changes would be lost, so the action refuses to run while the folder has uncommitted changes."))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        } actionButtons: {
+            HStack {
+                Button(String(localized: "Cancel")) { pendingReturnEntry = nil }
+                Button(String(localized: "Return to \(String(defaultBranch))")) {
+                    let toSwitch = entry
+                    pendingReturnEntry = nil
+                    Task {
+                        await engine.switchMainCheckout(toSwitch)
+                    }
+                }
+                .disabled(engine.isOperating)
             }
         }
     }
@@ -561,7 +618,7 @@ struct GitCleanupView: View {
                         pairedWorktreeIDs = []
                     }
                 }
-                .disabled(entries.isEmpty)
+                .disabled(entries.isEmpty || engine.isOperating)
             }
         }
     }
@@ -603,7 +660,7 @@ struct GitCleanupView: View {
                         selectedStaleRepoIDs = []
                     }
                 }
-                .disabled(totalStale == 0)
+                .disabled(totalStale == 0 || engine.isOperating)
             }
         }
     }
@@ -637,6 +694,8 @@ struct WorktreeRow: View {
     let entry: WorktreeEntry
     let isSelected: Bool
     let hasError: String?
+    var onReturn: (() -> Void)? = nil
+    var returnDisabled: Bool = false
     let onToggle: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @State private var showDetail = false
@@ -699,6 +758,16 @@ struct WorktreeRow: View {
                 }
             }
             Spacer()
+            if let onReturn {
+                Button(action: onReturn) {
+                    Label(String(localized: "Return to default branch"), systemImage: "arrow.uturn.backward")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
+                .help(String(localized: "Switches the main checkout folder back to the default branch. Nothing is deleted, the previous branch is untouched and stays selectable."))
+                .disabled(returnDisabled)
+            }
         }
         .contentShape(Rectangle())
         .onTapGesture { onToggle() }
