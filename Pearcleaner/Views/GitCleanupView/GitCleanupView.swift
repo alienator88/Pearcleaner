@@ -22,6 +22,7 @@ struct GitCleanupView: View {
     @State private var forceRemove = false
     @State private var allowUnmergedDelete = false
     @State private var branchFilter: BranchFilter = .all
+    @State private var pairedWorktreeIDs: Set<String> = []
     @State private var showError = false
     @State private var errorMessage = ""
 
@@ -123,7 +124,11 @@ struct GitCleanupView: View {
     private var selectMenu: some View {
         Menu {
             Button(String(localized: "Select deletable branches")) {
-                selectedBranchIDs = deletableBranchIDs
+                for repo in engine.repos {
+                    for branch in engine.branches(for: repo) where isBranchSelectable(branch) {
+                        selectBranchWithPair(branch)
+                    }
+                }
             }
             .disabled(deletableBranchIDs.isEmpty)
             Button(String(localized: "Select prunable entries")) {
@@ -134,6 +139,7 @@ struct GitCleanupView: View {
                 selectedWorktreeIDs = []
                 selectedBranchIDs = []
                 selectedStaleRepoIDs = []
+                pairedWorktreeIDs = []
             }
         } label: {
             Label(String(localized: "Select"), systemImage: "checkmark.circle")
@@ -155,8 +161,38 @@ struct GitCleanupView: View {
         .disabled(engine.repos.isEmpty)
     }
 
+    private func isBranchSelectable(_ entry: BranchEntry) -> Bool {
+        !entry.isDefault && (entry.isMergedIntoDefault || entry.mergedViaSquash || allowUnmergedDelete)
+    }
+
+    private func pairedWorktreeID(for branch: BranchEntry) -> String? {
+        guard let repo = engine.repos.first(where: { $0.id == branch.repoID }) else { return nil }
+        return engine.worktrees(for: repo).first { $0.branch == branch.name && $0.isRemovable }?.id
+    }
+
+    private func selectBranchWithPair(_ branch: BranchEntry) {
+        selectedBranchIDs.insert(branch.id)
+        if let wtID = pairedWorktreeID(for: branch), !selectedWorktreeIDs.contains(wtID) {
+            selectedWorktreeIDs.insert(wtID)
+            pairedWorktreeIDs.insert(wtID)
+        }
+    }
+
+    private func toggleBranch(_ entry: BranchEntry) {
+        guard isBranchSelectable(entry) else { return }
+        if selectedBranchIDs.contains(entry.id) {
+            selectedBranchIDs.remove(entry.id)
+            if let wtID = pairedWorktreeID(for: entry), pairedWorktreeIDs.contains(wtID) {
+                selectedWorktreeIDs.remove(wtID)
+                pairedWorktreeIDs.remove(wtID)
+            }
+        } else {
+            selectBranchWithPair(entry)
+        }
+    }
+
     private var deletableBranchIDs: Set<String> {
-        Set(engine.repos.flatMap { repo in engine.branches(for: repo).filter { $0.isDeletable(unmergedUnlocked: allowUnmergedDelete) }.map { $0.id } })
+        Set(engine.repos.flatMap { repo in engine.branches(for: repo).filter { isBranchSelectable($0) }.map { $0.id } })
     }
 
     private var staleRepoIDs: Set<String> {
@@ -271,10 +307,8 @@ struct GitCleanupView: View {
                         }
                     }
                     ForEach(brs) { entry in
-                        BranchRow(entry: entry, isSelected: selectedBranchIDs.contains(entry.id), hasError: engine.rowErrors[entry.id], allowUnmerged: allowUnmergedDelete) {
-                            if entry.isDeletable(unmergedUnlocked: allowUnmergedDelete) {
-                                if selectedBranchIDs.contains(entry.id) { selectedBranchIDs.remove(entry.id) } else { selectedBranchIDs.insert(entry.id) }
-                            }
+                        BranchRow(entry: entry, isSelected: selectedBranchIDs.contains(entry.id), hasError: engine.rowErrors[entry.id], selectable: isBranchSelectable(entry), paired: pairedWorktreeID(for: entry) != nil) {
+                            toggleBranch(entry)
                         }
                     }
                 }
@@ -306,7 +340,7 @@ struct GitCleanupView: View {
     }
 
     private var selectedDeletableBranches: [BranchEntry] {
-        engine.selectedBranches(selectedBranchIDs).filter { $0.isDeletable(unmergedUnlocked: allowUnmergedDelete) }
+        engine.selectedBranches(selectedBranchIDs).filter { isBranchSelectable($0) }
     }
 
     private var selectedStaleRepos: [GitRepoInfo] {
@@ -416,10 +450,11 @@ struct GitCleanupView: View {
     private var branchConfirmSheet: some View {
         let entries = selectedDeletableBranches
         let unmergedCount = entries.filter { !$0.isMergedIntoDefault && !$0.mergedViaSquash }.count
+        let pairCount = Set(entries.compactMap { pairedWorktreeID(for: $0) }).count
         return StandardSheetView(
             title: String(localized: "Delete \(String(entries.count)) branches?"),
             width: 440,
-            height: unmergedCount > 0 ? 320 : 280,
+            height: (unmergedCount > 0 ? 320 : 280) + (pairCount > 0 ? 40 : 0),
             onClose: { showBranchConfirm = false }
         ) {
             VStack(alignment: .leading, spacing: 10) {
@@ -431,6 +466,11 @@ struct GitCleanupView: View {
                     Text(String(localized: "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."))
                         .font(.callout)
                 }
+                if pairCount > 0 {
+                    Text(String(localized: "\(String(pairCount)) of them are checked out in a worktree. The worktree folder is removed together with the branch."))
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                }
                 Text(String(localized: "Branches: \(String(entries.map(\.name).joined(separator: ", ")))"))
                     .font(.callout)
             }
@@ -440,10 +480,16 @@ struct GitCleanupView: View {
                 Button(String(localized: "Delete \(String(entries.count)) Branches")) {
                     let toDelete = entries
                     let unmergedOK = unmergedCount > 0
+                    let pairIDs = Set(toDelete.compactMap { pairedWorktreeID(for: $0) })
+                    let pairEntries = engine.selectedWorktrees(pairIDs).filter { $0.isRemovable }
                     showBranchConfirm = false
                     Task {
+                        if !pairEntries.isEmpty {
+                            await engine.removeWorktrees(pairEntries, force: false)
+                        }
                         await engine.deleteBranches(toDelete, allowUnmerged: unmergedOK)
                         selectedBranchIDs = []
+                        pairedWorktreeIDs = []
                     }
                 }
                 .disabled(entries.isEmpty)
@@ -640,14 +686,11 @@ struct BranchRow: View {
     let entry: BranchEntry
     let isSelected: Bool
     let hasError: String?
-    let allowUnmerged: Bool
+    let selectable: Bool
+    let paired: Bool
     let onToggle: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @State private var showDetail = false
-
-    private var selectable: Bool {
-        entry.isDeletable(unmergedUnlocked: allowUnmerged)
-    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -672,6 +715,9 @@ struct BranchRow: View {
                     }
                     if entry.checkedOutInWorktree {
                         badge(String(localized: "checked out"), color: .orange)
+                    }
+                    if paired {
+                        badge(String(localized: "has worktree"), color: .blue)
                     }
                     if !entry.isDefault && !entry.isMergedIntoDefault && !entry.mergedViaSquash {
                         badge(String(localized: "unmerged"), color: .orange)
