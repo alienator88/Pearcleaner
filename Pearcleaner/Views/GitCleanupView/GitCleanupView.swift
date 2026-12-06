@@ -20,6 +20,7 @@ struct GitCleanupView: View {
     @State private var showBranchConfirm = false
     @State private var showPruneConfirm = false
     @State private var forceRemove = false
+    @State private var deleteWorktreeBranches = false
     @State private var allowUnmergedDelete = false
     @State private var branchFilter: BranchFilter = .all
     @State private var pairedWorktreeIDs: Set<String> = []
@@ -387,7 +388,7 @@ struct GitCleanupView: View {
         return StandardSheetView(
             title: String(localized: "Remove \(String(entries.count)) worktrees? (keeps their branches)"),
             width: 480,
-            height: 420,
+            height: 450,
             onClose: { showWorktreeConfirm = false }
         ) {
             VStack(alignment: .leading, spacing: 10) {
@@ -417,17 +418,21 @@ struct GitCleanupView: View {
                     .foregroundStyle(.orange)
                 Toggle(String(localized: "Force remove dirty worktrees"), isOn: $forceRemove)
                     .disabled(false)
+                Toggle(String(localized: "Also delete their branches"), isOn: $deleteWorktreeBranches)
+                    .help(String(localized: "Only merged branches are deleted. Unmerged branches stay."))
             }
         } actionButtons: {
             HStack {
                 Button(String(localized: "Cancel")) { showWorktreeConfirm = false }
                 Button(String(localized: "Remove \(String(included.count)) Worktrees")) {
                     let toRemove = included
+                    let deleteBranches = deleteWorktreeBranches
                     showWorktreeConfirm = false
                     Task {
-                        await engine.removeWorktrees(toRemove, force: forceRemove)
+                        await engine.removeWorktrees(toRemove, force: forceRemove, deleteAssociatedBranches: deleteBranches)
                         selectedWorktreeIDs = []
                         forceRemove = false
+                        deleteWorktreeBranches = false
                     }
                 }
                 .disabled(included.isEmpty)

@@ -345,6 +345,27 @@ final class GitCleanupServiceTests {
         #expect(!after.contains { $0.name == "merged-wt" })
     }
 
+    @Test func removeWorktreeThenDeleteAssociatedMergedBranch() async throws {
+        let repo = try makeFixtureRepo()
+        try addMergedBranch(to: repo, name: "wt-merged")
+        try runGit(["worktree", "add", tempDir.appendingPathComponent("wt-assoc").path, "wt-merged"], cwd: repo)
+        let info = repoInfo(repo)
+
+        let worktrees = try await service.loadWorktrees(repo: info)
+        let entry = worktrees.first { $0.branch == "wt-merged" }!
+        try await service.removeWorktree(entry, force: false)
+
+        // engine chains: after the worktree is gone, the branch is deletable
+        let branches = try await service.loadBranches(repo: info)
+        let branch = branches.first { $0.name == "wt-merged" }!
+        #expect(!branch.checkedOutInWorktree)
+        #expect(branch.isMergedIntoDefault)
+        try await service.deleteBranch(branch)
+
+        let after = try await service.loadBranches(repo: info)
+        #expect(!after.contains { $0.name == "wt-merged" })
+    }
+
     // MARK: - pruneWorktrees
 
     @Test func pruneClearsStaleAdminEntry() async throws {

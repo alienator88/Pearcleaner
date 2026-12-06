@@ -81,7 +81,7 @@ final class GitCleanupEngine: ObservableObject {
 
     // MARK: - Mutations
 
-    func removeWorktrees(_ entries: [WorktreeEntry], force: Bool) async {
+    func removeWorktrees(_ entries: [WorktreeEntry], force: Bool, deleteAssociatedBranches: Bool = false) async {
         guard !isOperating else { return }
         isOperating = true
         defer {
@@ -95,11 +95,24 @@ final class GitCleanupEngine: ObservableObject {
                 try await service.removeWorktree(entry, force: force)
                 rowErrors[entry.id] = nil
                 affected.insert(entry.repoID)
+                if deleteAssociatedBranches, let branch = entry.branch,
+                   let branchEntry = await branchEntry(named: branch, repoID: entry.repoID) {
+                    do {
+                        try await service.deleteBranch(branchEntry, allowUnmerged: false)
+                    } catch {
+                        rowErrors[branchEntry.id] = error.localizedDescription
+                    }
+                }
             } catch {
                 rowErrors[entry.id] = error.localizedDescription
             }
         }
         await reload(repos: affected)
+    }
+
+    private func branchEntry(named name: String, repoID: String) async -> BranchEntry? {
+        guard let repo = repos.first(where: { $0.id == repoID }) else { return nil }
+        return branches[repo.id]?.first { $0.name == name }
     }
 
     func deleteBranches(_ entries: [BranchEntry], allowUnmerged: Bool = false) async {
