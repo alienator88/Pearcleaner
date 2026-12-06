@@ -136,6 +136,9 @@ struct GitCleanupView: View {
         .padding(.vertical, 10)
     }
 
+    // One button, two states: the label and icon always show the action it
+    // performs next. chevron shapes read as "fold/unfold", matching the
+    // per-repo disclosure chevrons below.
     private var collapseAllButton: some View {
         let allCollapsed = collapsedRepos.isSuperset(of: engine.repos.map(\.id))
         let title = allCollapsed ? String(localized: "Expand all") : String(localized: "Collapse all")
@@ -148,7 +151,7 @@ struct GitCleanupView: View {
         } label: {
             Text(title)
         }
-        .buttonStyle(SimpleButtonStyle(icon: allCollapsed ? "chevron.down" : "chevron.right", label: title, help: String(localized: "Collapses every repository group, or expands them all when already collapsed")))
+        .buttonStyle(SimpleButtonStyle(icon: allCollapsed ? "chevron.down" : "chevron.up", label: title, help: String(localized: "Collapses every repository group, or expands them all when already collapsed")))
     }
 
     private var selectButtons: some View {
@@ -185,11 +188,18 @@ struct GitCleanupView: View {
         }
     }
 
+    // Flat menu, not a submenu: every filter is one click from the label.
     private var filterMenu: some View {
         Menu {
-            Picker(String(localized: "Filter"), selection: $branchFilter) {
-                ForEach(BranchFilter.allCases) { filter in
-                    Text(filter.localizedName).tag(filter)
+            ForEach(BranchFilter.allCases) { filter in
+                Button {
+                    branchFilter = filter
+                } label: {
+                    if branchFilter == filter {
+                        Label(filter.localizedName, systemImage: "checkmark")
+                    } else {
+                        Text(filter.localizedName)
+                    }
                 }
             }
         } label: {
@@ -197,21 +207,37 @@ struct GitCleanupView: View {
         }
         .fixedSize()
         .disabled(engine.repos.isEmpty)
+        .help(String(localized: "Show only branches matching the chosen state"))
     }
 
     private var sortMenu: some View {
         Menu {
-            Picker(String(localized: "Sort"), selection: $branchSort) {
-                ForEach(BranchSort.allCases) { sort in
-                    Text(sort.localizedName).tag(sort)
+            ForEach(BranchSort.allCases) { sort in
+                Section(sort.localizedName) {
+                    ForEach(SortDirection.allCases, id: \.self) { direction in
+                        Button {
+                            branchSort = sort
+                            sortDirection = direction
+                        } label: {
+                            if branchSort == sort && sortDirection == direction {
+                                Label(sortLabel(sort, direction), systemImage: "checkmark")
+                            } else {
+                                Text(sortLabel(sort, direction))
+                            }
+                        }
+                    }
                 }
             }
         } label: {
-            Label(String(localized: "Sort"), systemImage: "arrow.up.arrow.down")
+            Label(sortLabel(branchSort, sortDirection), systemImage: "arrow.up.arrow.down")
         }
         .fixedSize()
         .disabled(engine.repos.isEmpty)
-        .onChange(of: branchSort) { sortDirection = $0.defaultDirection }
+        .help(String(localized: "Sort repositories, branches and worktrees by the chosen key and order"))
+    }
+
+    private func sortLabel(_ sort: BranchSort, _ direction: SortDirection) -> String {
+        String(localized: "\(String(sort.localizedName)) \(String(direction.arrow))")
     }
 
     private func isBranchSelectable(_ entry: BranchEntry) -> Bool {
@@ -376,6 +402,23 @@ struct GitCleanupView: View {
             wts.filter { $0.isRemovable }.compactMap { wt in wt.branch.map { ($0, wt.id) } },
             uniquingKeysWith: { first, _ in first }
         )
+        // Nested reading order: each worktree row is immediately followed by
+        // the branch checked out in it, so the pairing reads parent/child
+        // without scanning two separate lists. Only removable worktrees claim
+        // a branch (the main checkout is the repo itself, not a pair),
+        // unpaired branches keep their sorted order after the worktrees.
+        let branchByName: [String: BranchEntry] = Dictionary(
+            brs.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first }
+        )
+        var nestedBranchIDs: Set<String> = []
+        let wtsWithPaired: [(wt: WorktreeEntry, branch: BranchEntry?)] = wts.map { wt in
+            let branch = wt.isRemovable ? wt.branch.flatMap { branchByName[$0] } : nil
+            if let branch {
+                nestedBranchIDs.insert(branch.id)
+            }
+            return (wt, branch)
+        }
+        let standaloneBranches = brs.filter { !nestedBranchIDs.contains($0.id) }
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 if repo.isBare {
@@ -418,14 +461,22 @@ struct GitCleanupView: View {
             .padding(.vertical, 8)
             if !collapsed {
                 Group {
-                    ForEach(wts) { entry in
-                        WorktreeRow(entry: entry, isSelected: selectedWorktreeIDs.contains(entry.id), hasError: engine.rowErrors[entry.id], onReturn: returnClosure(for: entry, repo: repo), returnDisabled: engine.isOperating) {
-                            if entry.isRemovable {
-                                handleRowTap(entry.id, repo: repo)
+                    ForEach(wtsWithPaired, id: \.wt.id) { pair in
+                        WorktreeRow(entry: pair.wt, isSelected: selectedWorktreeIDs.contains(pair.wt.id), hasError: engine.rowErrors[pair.wt.id], onReturn: returnClosure(for: pair.wt, repo: repo), returnDisabled: engine.isOperating) {
+                            if pair.wt.isRemovable {
+                                handleRowTap(pair.wt.id, repo: repo)
                             }
                         }
+                        if let branch = pair.branch {
+                            BranchRow(entry: branch, isSelected: selectedBranchIDs.contains(branch.id), hasError: engine.rowErrors[branch.id], selectable: isBranchSelectable(branch), paired: pairedIDs[branch.name] != nil, nested: true) {
+                                if isBranchSelectable(branch) {
+                                    handleRowTap(branch.id, repo: repo)
+                                }
+                            }
+                            .padding(.leading, 20)
+                        }
                     }
-                    ForEach(brs) { entry in
+                    ForEach(standaloneBranches) { entry in
                         BranchRow(entry: entry, isSelected: selectedBranchIDs.contains(entry.id), hasError: engine.rowErrors[entry.id], selectable: isBranchSelectable(entry), paired: pairedIDs[entry.name] != nil) {
                             if isBranchSelectable(entry) {
                                 handleRowTap(entry.id, repo: repo)
@@ -882,6 +933,9 @@ struct WorktreeRow: View {
         .popover(isPresented: $showDetail) {
             worktreeDetail
         }
+        // Faint folder tint separates worktree rows from branch rows at a
+        // glance; 6% keeps it a background hint, not a highlight
+        .background(Color.blue.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
         .padding(.vertical, 4)
     }
 
@@ -933,6 +987,7 @@ struct BranchRow: View {
     let hasError: String?
     let selectable: Bool
     let paired: Bool
+    var nested: Bool = false
     let onToggle: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @State private var showDetail = false
@@ -995,6 +1050,12 @@ struct BranchRow: View {
         .popover(isPresented: $showDetail) {
             branchDetail
         }
+        .background(
+            // nested branch rows repeat the worktree tint slightly stronger,
+            // so the pair reads as one group at a glance
+            nested ? Color.blue.opacity(0.10) : Color.blue.opacity(0.04),
+            in: RoundedRectangle(cornerRadius: 4)
+        )
         .padding(.vertical, 4)
     }
 
