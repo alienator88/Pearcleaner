@@ -23,6 +23,16 @@ enum SortDirection: String, CaseIterable, Hashable {
         }
     }
 
+    // Direction arrows match macOS Finder column headers: ↑ = ascending,
+    // ↓ = descending. Short glyphs keep menu entries compact in every
+    // language.
+    var arrow: String {
+        switch self {
+        case .ascending: "↑"
+        case .descending: "↓"
+        }
+    }
+
     /// SF Symbol for the toggle button. chevron.up and chevron.down share
     /// the same narrow frame so the toolbar width never jumps when the
     /// direction flips.
