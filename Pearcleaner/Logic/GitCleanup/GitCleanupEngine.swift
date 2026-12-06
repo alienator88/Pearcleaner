@@ -102,22 +102,44 @@ final class GitCleanupEngine: ObservableObject {
             operationProgress = nil
         }
         var affected: Set<String> = []
-        for (index, entry) in entries.enumerated() {
-            operationProgress = String(localized: "Removing worktree \(String(index + 1)) of \(String(entries.count))…")
-            do {
-                try await service.removeWorktree(entry, force: force)
-                rowErrors[entry.id] = nil
-                affected.insert(entry.repoID)
-                if deleteAssociatedBranches, let branch = entry.branch,
-                   let branchEntry = await branchEntry(named: branch, repoID: entry.repoID) {
-                    do {
-                        try await service.deleteBranch(branchEntry, allowUnmerged: false)
-                    } catch {
-                        rowErrors[branchEntry.id] = error.localizedDescription
+        var done = 0
+        operationProgress = String(localized: "Removing worktree 0 of \(String(entries.count))…")
+        // Repositories have separate lock files so repo groups run in
+        // parallel; inside one repo git's worktree list and index locks, plus
+        // deleteBranch's check-then-delete pair, require sequential processing
+        let groups = Dictionary(grouping: entries, by: { $0.repoID })
+        await withTaskGroup(of: [(String, String?, String?)].self) { group in
+            for (_, groupEntries) in groups {
+                group.addTask { [service] in
+                    var results: [(String, String?, String?)] = []
+                    for entry in groupEntries {
+                        do {
+                            try await service.removeWorktree(entry, force: force)
+                            results.append((entry.id, nil, entry.repoID))
+                            if deleteAssociatedBranches, let branch = entry.branch,
+                               let branchEntry = await self.branchEntry(named: branch, repoID: entry.repoID) {
+                                do {
+                                    try await service.deleteBranch(branchEntry, allowUnmerged: false)
+                                } catch {
+                                    results.append((branchEntry.id, error.localizedDescription, nil))
+                                }
+                            }
+                        } catch {
+                            results.append((entry.id, error.localizedDescription, nil))
+                        }
+                    }
+                    return results
+                }
+            }
+            for await results in group {
+                for (rowKey, message, repoID) in results {
+                    rowErrors[rowKey] = message
+                    if let repoID {
+                        affected.insert(repoID)
                     }
                 }
-            } catch {
-                rowErrors[entry.id] = error.localizedDescription
+                done += results.count
+                operationProgress = String(localized: "Removing worktree \(String(done)) of \(String(entries.count))…")
             }
         }
         await reload(repos: affected)
@@ -153,14 +175,33 @@ final class GitCleanupEngine: ObservableObject {
             operationProgress = nil
         }
         var affected: Set<String> = []
-        for (index, entry) in entries.enumerated() {
-            operationProgress = String(localized: "Deleting branch \(String(index + 1)) of \(String(entries.count))…")
-            do {
-                try await service.deleteBranch(entry, allowUnmerged: allowUnmerged)
-                rowErrors[entry.id] = nil
-                affected.insert(entry.repoID)
-            } catch {
-                rowErrors[entry.id] = error.localizedDescription
+        var done = 0
+        operationProgress = String(localized: "Deleting branch 0 of \(String(entries.count))…")
+        let groups = Dictionary(grouping: entries, by: { $0.repoID })
+        await withTaskGroup(of: [(String, String?, String?)].self) { group in
+            for (_, groupEntries) in groups {
+                group.addTask { [service] in
+                    var results: [(String, String?, String?)] = []
+                    for entry in groupEntries {
+                        do {
+                            try await service.deleteBranch(entry, allowUnmerged: allowUnmerged)
+                            results.append((entry.id, nil, entry.repoID))
+                        } catch {
+                            results.append((entry.id, error.localizedDescription, nil))
+                        }
+                    }
+                    return results
+                }
+            }
+            for await results in group {
+                for (rowKey, message, repoID) in results {
+                    rowErrors[rowKey] = message
+                    if let repoID {
+                        affected.insert(repoID)
+                    }
+                }
+                done += results.count
+                operationProgress = String(localized: "Deleting branch \(String(done)) of \(String(entries.count))…")
             }
         }
         await reload(repos: affected)
@@ -174,13 +215,26 @@ final class GitCleanupEngine: ObservableObject {
             operationProgress = nil
         }
         var affected: Set<String> = []
-        for (index, repo) in repos.enumerated() {
-            operationProgress = String(localized: "Pruning repository \(String(index + 1)) of \(String(repos.count))…")
-            do {
-                try await service.pruneWorktrees(repo: repo)
-                affected.insert(repo.id)
-            } catch {
-                rowErrors[repo.id] = error.localizedDescription
+        var done = 0
+        operationProgress = String(localized: "Pruning repository 0 of \(String(repos.count))…")
+        await withTaskGroup(of: (String, String?, String?).self) { group in
+            for repo in repos {
+                group.addTask { [service] in
+                    do {
+                        try await service.pruneWorktrees(repo: repo)
+                        return (repo.id, nil, repo.id)
+                    } catch {
+                        return (repo.id, error.localizedDescription, nil)
+                    }
+                }
+            }
+            for await (repoID, message, affectedID) in group {
+                rowErrors[repoID] = message
+                if let affectedID {
+                    affected.insert(affectedID)
+                }
+                done += 1
+                operationProgress = String(localized: "Pruning repository \(String(done)) of \(String(repos.count))…")
             }
         }
         await reload(repos: affected)
