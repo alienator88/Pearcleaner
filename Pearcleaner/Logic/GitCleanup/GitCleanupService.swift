@@ -323,11 +323,22 @@ final class GitCleanupService: GitCleanupServicing {
             let isDefault = name == defaultBranch
             let checkedOut = checkoutMap[name] != nil
             var merged = true
+            var squash = false
             var ahead = 0
             var behind = 0
             if !isDefault {
                 if let mergedOut = try? await runGit(["branch", "--merged", defaultBranch, "--format", "%(refname:short)"], cwd: URL(fileURLWithPath: repo.path)) {
                     merged = mergedOut.split(separator: "\n").map(String.init).contains(name)
+                }
+                // squash merges put the PR content into the default branch
+                // without making the branch tip an ancestor of it, so
+                // git branch --merged never lists them; git cherry marks each
+                // branch commit "-" when a patch-equivalent commit exists in
+                // the default branch, so all-"-" means squash-merged
+                if !merged, !checkedOut,
+                   let cherryOut = try? await runGit(["cherry", defaultBranch, name], cwd: URL(fileURLWithPath: repo.path)) {
+                    let marks = cherryOut.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces).prefix(1) }
+                    squash = !marks.isEmpty && marks.allSatisfy { $0 == "-" }
                 }
                 if let cntOut = try? await runGit(["rev-list", "--left-right", "--count", "\(defaultBranch)...\(name)"], cwd: URL(fileURLWithPath: repo.path)) {
                     let counts = cntOut.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t").map(String.init)
@@ -357,6 +368,7 @@ final class GitCleanupService: GitCleanupServicing {
                 aheadOfDefault: ahead,
                 behindDefault: behind,
                 checkedOutInWorktree: checkedOut,
+                mergedViaSquash: squash,
                 lastCommitDate: date,
                 lastCommitAuthor: parts[3],
                 lastCommitSubject: parts[4],
@@ -388,11 +400,17 @@ final class GitCleanupService: GitCleanupServicing {
     }
 
     func deleteBranch(_ entry: BranchEntry) async throws {
-        guard !entry.isDefault, !entry.checkedOutInWorktree, entry.isMergedIntoDefault else {
+        guard !entry.isDefault, !entry.checkedOutInWorktree, entry.isMergedIntoDefault || entry.mergedViaSquash else {
             throw GitCleanupError.branchProtected(entry.name)
         }
-        // -d only: git refuses unmerged branches, never -D
-        _ = try await runGit(["branch", "-d", entry.name], cwd: URL(fileURLWithPath: entry.repoID))
+        // -d only for normal merges: git refuses unmerged branches, never -D.
+        // Squash-merged branches fail the -d ancestry check, but the patch is
+        // already in the default branch, so -D is safe for them.
+        if entry.mergedViaSquash && !entry.isMergedIntoDefault {
+            _ = try await runGit(["branch", "-D", entry.name], cwd: URL(fileURLWithPath: entry.repoID))
+        } else {
+            _ = try await runGit(["branch", "-d", entry.name], cwd: URL(fileURLWithPath: entry.repoID))
+        }
     }
 
     func pruneWorktrees(repo: GitRepoInfo) async throws {

@@ -5,6 +5,130 @@
       "comment" : "Do not translate",
       "shouldTranslate" : false
     },
+    "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."
+          }
+        }
+      }
+    },
     "Asks for your administrator password once per session, then rescans with full read access." : {
       "localizations" : {
         "de" : {
@@ -4093,6 +4217,130 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拒絕存取"
+          }
+        }
+      }
+    },
+    "merged (squash)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "merged (squash)"
           }
         }
       }

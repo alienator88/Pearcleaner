@@ -108,11 +108,13 @@ struct GitCleanupView: View {
     private var selectMenu: some View {
         Menu {
             Button(String(localized: "Select merged branches")) {
-                selectedBranchIDs = Set(engine.repos.flatMap { repo in engine.branches(for: repo).filter { $0.isDeletable }.map { $0.id } })
+                selectedBranchIDs = deletableBranchIDs
             }
+            .disabled(deletableBranchIDs.isEmpty)
             Button(String(localized: "Select prunable entries")) {
-                selectedStaleRepoIDs = Set(engine.repos.filter { repo in engine.worktrees(for: repo).contains { $0.isStale } }.map { $0.id })
+                selectedStaleRepoIDs = staleRepoIDs
             }
+            .disabled(staleRepoIDs.isEmpty)
             Button(String(localized: "Clear selection")) {
                 selectedWorktreeIDs = []
                 selectedBranchIDs = []
@@ -122,6 +124,14 @@ struct GitCleanupView: View {
             Label(String(localized: "Select"), systemImage: "checkmark.circle")
         }
         .disabled(engine.repos.isEmpty)
+    }
+
+    private var deletableBranchIDs: Set<String> {
+        Set(engine.repos.flatMap { repo in engine.branches(for: repo).filter { $0.isDeletable }.map { $0.id } })
+    }
+
+    private var staleRepoIDs: Set<String> {
+        Set(engine.repos.filter { repo in engine.worktrees(for: repo).contains { $0.isStale } }.map { $0.id })
     }
 
     // MARK: - Empty state
@@ -368,7 +378,7 @@ struct GitCleanupView: View {
             onClose: { showBranchConfirm = false }
         ) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(String(localized: "All selected branches are fully merged. Deleting a branch removes its ref, not the working files or the repository."))
+                Text(String(localized: "All selected branches are fully merged, so deleting them loses no commits. Squash-merged branches are included: their patch is already in the default branch. Removing a branch deletes its ref, not the working files or the repository."))
                     .font(.callout)
                 Text(String(localized: "Branches: \(String(entries.map(\.name).joined(separator: ", ")))"))
                     .font(.callout)
@@ -592,6 +602,9 @@ struct BranchRow: View {
                     if entry.isMergedIntoDefault && !entry.isDefault {
                         badge(String(localized: "merged"), color: .green)
                     }
+                    if entry.mergedViaSquash && !entry.isMergedIntoDefault && !entry.isDefault {
+                        badge(String(localized: "merged (squash)"), color: .green)
+                    }
                     if entry.checkedOutInWorktree {
                         badge(String(localized: "checked out"), color: .orange)
                     }
@@ -602,7 +615,7 @@ struct BranchRow: View {
                             .font(.caption)
                             .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
                     }
-                    if !entry.isDefault && (entry.aheadOfDefault > 0 || entry.behindDefault > 0) {
+                    if !entry.isDefault && !entry.mergedViaSquash && (entry.aheadOfDefault > 0 || entry.behindDefault > 0) {
                         Text(String(localized: "ahead \(String(entry.aheadOfDefault)) / behind \(String(entry.behindDefault))"))
                             .font(.caption)
                             .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)

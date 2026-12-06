@@ -231,6 +231,59 @@ final class GitCleanupServiceTests {
 
     // MARK: - deleteBranch
 
+    @Test func squashMergedBranchIsFlaggedDeletableAndDeleted() async throws {
+        let repo = try makeFixtureRepo()
+        // squash-merge flow: branch commits, then the same content lands on
+        // main as one new commit whose parent is the old main tip
+        try runGit(["checkout", "-b", "squash-work"], cwd: repo)
+        try repo.appendingPathComponent("squash.txt").writeToURLHelper("squash\n")
+        try runGit(["add", "."], cwd: repo)
+        try runGit(["commit", "-m", "squash work"], cwd: repo)
+        try runGit(["checkout", "main"], cwd: repo)
+        try repo.appendingPathComponent("squash.txt").writeToURLHelper("squash\n")
+        try runGit(["add", "."], cwd: repo)
+        try runGit(["commit", "-m", "squash work (squashed)"], cwd: repo)
+
+        let entries = try await service.loadBranches(repo: repoInfo(repo))
+        let squash = entries.first { $0.name == "squash-work" }!
+        #expect(!squash.isMergedIntoDefault) // tip is not an ancestor of main
+        #expect(squash.mergedViaSquash)
+        #expect(squash.isDeletable)
+        // honest object counts: the branch still holds its own commit that
+        // main lacks (squash made a different object), and lacks main's new one
+        #expect(squash.aheadOfDefault == 1)
+        #expect(squash.behindDefault == 1)
+
+        try await service.deleteBranch(squash)
+        let after = try await service.loadBranches(repo: repoInfo(repo))
+        #expect(!after.contains { $0.name == "squash-work" })
+
+        // partial coverage: one branch commit not in the default branch is
+        // unsafe, the whole branch must be patch-covered
+        try runGit(["checkout", "-b", "half-merged"], cwd: repo)
+        try repo.appendingPathComponent("part-a.txt").writeToURLHelper("a\n")
+        try runGit(["add", "."], cwd: repo)
+        try runGit(["commit", "-m", "part a"], cwd: repo)
+        try repo.appendingPathComponent("part-b.txt").writeToURLHelper("b\n")
+        try runGit(["add", "."], cwd: repo)
+        try runGit(["commit", "-m", "part b"], cwd: repo)
+        try runGit(["checkout", "main"], cwd: repo)
+        try repo.appendingPathComponent("part-a.txt").writeToURLHelper("a\n")
+        try runGit(["add", "."], cwd: repo)
+        try runGit(["commit", "-m", "part a (squashed)"], cwd: repo)
+
+        let entries2 = try await service.loadBranches(repo: repoInfo(repo))
+        let half = entries2.first { $0.name == "half-merged" }!
+        #expect(!half.isDeletable)
+        #expect(!half.mergedViaSquash)
+        #expect(half.aheadOfDefault > 0)
+        await #expect(throws: (any Error).self) {
+            try await service.deleteBranch(half)
+        }
+        let after2 = try await service.loadBranches(repo: repoInfo(repo))
+        #expect(after2.contains { $0.name == "half-merged" })
+    }
+
     @Test func deleteBranchMergedUnmergedDefaultCheckedOut() async throws {
         let repo = try makeFixtureRepo()
         try addMergedBranch(to: repo, name: "merged")

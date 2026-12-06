@@ -36,19 +36,15 @@ final class GitCleanupEngine: ObservableObject {
             let found = try await service.scanBaseFolder(folder, depth: depth)
             repos = found
             lastScanFolder = folder
-            var wt: [String: [WorktreeEntry]] = [:]
-            var br: [String: [BranchEntry]] = [:]
             for (index, repo) in found.enumerated() {
                 scanProgress = String(localized: "Scanning \(String(folder.lastPathComponent))… found \(String(found.count)) repositories, loading \(String(repo.name)) (\(String(index + 1)) of \(String(found.count)))")
                 if let entries = try? await service.loadWorktrees(repo: repo) {
-                    wt[repo.id] = entries
+                    worktrees[repo.id] = entries
                 }
                 if let entries = try? await service.loadBranches(repo: repo) {
-                    br[repo.id] = entries
+                    branches[repo.id] = entries
                 }
             }
-            worktrees = wt
-            branches = br
             scanProgress = nil
         } catch {
             scanProgress = nil

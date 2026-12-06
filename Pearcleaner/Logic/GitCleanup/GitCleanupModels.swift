@@ -42,6 +42,7 @@ struct BranchEntry: Identifiable, Hashable {
     let aheadOfDefault: Int
     let behindDefault: Int
     let checkedOutInWorktree: Bool
+    let mergedViaSquash: Bool
     let lastCommitDate: Date?
     let lastCommitAuthor: String?
     let lastCommitSubject: String?
@@ -49,5 +50,12 @@ struct BranchEntry: Identifiable, Hashable {
     let committer: String?
     let committerEmail: String?
     let commitCount: Int
-    var isDeletable: Bool { !isDefault && !checkedOutInWorktree && isMergedIntoDefault }
+    // mergedIntoDefault covers normal merges (tip is an ancestor of the
+    // default branch). Squash merges never satisfy that, so the patch check
+    // below is the only signal for them: safe because the content is already
+    // in the default branch, unlike a stale remote ref on its own.
+    var isDeletable: Bool {
+        !isDefault && !checkedOutInWorktree
+            && (isMergedIntoDefault || mergedViaSquash)
+    }
 }
