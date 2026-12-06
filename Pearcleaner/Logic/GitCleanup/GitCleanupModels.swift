@@ -140,11 +140,15 @@ enum BranchSort: String, CaseIterable, Identifiable, Hashable {
             worktrees[repo.id]?.first { $0.isMainWorktree }?.branch
         }
         switch self {
-        case .name:
-            return direction.sorted(repos) { $0.name < $1.name }
+        case .name, .repoName:
+            // Total order via the id tiebreak: equal-name repos would
+            // otherwise compare false both ways, and Swift's sort is not
+            // stable, so a refresh reshuffles them and the list jumps
+            return direction.sorted(repos) { $0.name != $1.name ? $0.name < $1.name : $0.id < $1.id }
         case .lastCommit:
             // newest-across-worktrees primary with the direction applied;
-            // nil dates sink, name tiebreak ascending in both directions
+            // nil dates sink, name then id tiebreak keeps the order total
+            // so refreshes re-sort into the same sequence
             return repos.sorted { a, b in
                 let da = worktrees[a.id]?.compactMap { $0.lastCommitDate }.max()
                 let db = worktrees[b.id]?.compactMap { $0.lastCommitDate }.max()
@@ -155,7 +159,7 @@ enum BranchSort: String, CaseIterable, Identifiable, Hashable {
                 case (nil, _?): return false
                 default: break
                 }
-                return a.name < b.name
+                return a.name != b.name ? a.name < b.name : a.id < b.id
             }
         case .checkout:
             // off-default group stays first regardless of direction; the
@@ -164,12 +168,11 @@ enum BranchSort: String, CaseIterable, Identifiable, Hashable {
                 guard let def = repo.defaultBranch else { return false }
                 return mainBranch(repo) != def
             }
-            return direction.sorted(repos.filter(offDefault)) { $0.name < $1.name }
-                + direction.sorted(repos.filter { !offDefault($0) }) { $0.name < $1.name }
-        case .repoName:
-            // explicit repo-name key for the repo list; branch rows fall
-            // back to name order
-            return direction.sorted(repos) { $0.name < $1.name }
+            let byNameThenID: (GitRepoInfo, GitRepoInfo) -> Bool = { a, b in
+                a.name != b.name ? a.name < b.name : a.id < b.id
+            }
+            return direction.sorted(repos.filter(offDefault), by: byNameThenID)
+                + direction.sorted(repos.filter { !offDefault($0) }, by: byNameThenID)
         }
     }
 }

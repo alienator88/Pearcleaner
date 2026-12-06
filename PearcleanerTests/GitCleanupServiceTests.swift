@@ -655,6 +655,29 @@ final class GitCleanupServiceTests {
         #expect(BranchSort.checkout.sortedRepos([onMain, off], worktrees: worktrees, direction: .descending).map(\.name) == ["z-off", "a-on-main"])
     }
 
+    @Test func sortedReposIsDeterministicAcrossReSorts() {
+        // equal keys (same name, or nil dates) must not reshuffle equal-key
+        // repos between re-sorts: the LazyVStack scroll position survives a
+        // single-repo refresh only when the visible order is reproducible
+        let a = GitRepoInfo(id: "/a", path: "/a", name: "same", defaultBranch: "main", isBare: false)
+        let b = GitRepoInfo(id: "/b", path: "/b", name: "same", defaultBranch: "main", isBare: false)
+        let c = GitRepoInfo(id: "/c", path: "/c", name: "same", defaultBranch: "main", isBare: false)
+        for sort in BranchSort.allCases {
+            for direction in SortDirection.allCases {
+                let once = sort.sortedRepos([b, a, c], worktrees: [:], direction: direction)
+                let twice = sort.sortedRepos(once, worktrees: [:], direction: direction)
+                #expect(once.map(\.id) == twice.map(\.id), "\(sort.rawValue) \(direction.rawValue)")
+            }
+        }
+        // equal name breaks ties by id, both directions
+        #expect(BranchSort.name.sortedRepos([b, a], worktrees: [:]).map(\.id) == ["/a", "/b"])
+        #expect(BranchSort.name.sortedRepos([a, b], worktrees: [:], direction: .descending).map(\.id) == ["/b", "/a"])
+        // nil dates keep the same sink order across re-sorts
+        let undated: [String: [WorktreeEntry]] = [:]
+        let once = BranchSort.lastCommit.sortedRepos([b, a], worktrees: undated)
+        #expect(once.map(\.id) == BranchSort.lastCommit.sortedRepos(once, worktrees: undated).map(\.id))
+    }
+
     // MARK: - switchMainCheckout
 
     @Test func switchMainCheckoutReturnsFolderToDefaultBranch() async throws {
