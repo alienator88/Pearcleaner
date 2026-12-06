@@ -99,9 +99,6 @@ struct GitCleanupView: View {
                 collapseAllButton
                 filterMenu
                 sortMenu
-                SortDirectionToggle(direction: $sortDirection)
-                    .disabled(engine.repos.isEmpty)
-                    .help(String(localized: "Switches between ascending and descending order for the current sort key"))
             }
             if !engine.repos.isEmpty {
                 Toggle(String(localized: "Allow deleting unmerged branches"), isOn: $allowUnmergedDelete)
@@ -462,9 +459,18 @@ struct GitCleanupView: View {
             if !collapsed {
                 Group {
                     ForEach(wtsWithPaired, id: \.wt.id) { pair in
-                        WorktreeRow(entry: pair.wt, isSelected: selectedWorktreeIDs.contains(pair.wt.id), hasError: engine.rowErrors[pair.wt.id], onReturn: returnClosure(for: pair.wt, repo: repo), returnDisabled: engine.isOperating) {
+                        WorktreeRow(entry: pair.wt, isSelected: pair.wt.isStale ? selectedStaleRepoIDs.contains(repo.id) : selectedWorktreeIDs.contains(pair.wt.id), hasError: engine.rowErrors[pair.wt.id], onReturn: returnClosure(for: pair.wt, repo: repo), returnDisabled: engine.isOperating) {
                             if pair.wt.isRemovable {
                                 handleRowTap(pair.wt.id, repo: repo)
+                            } else if pair.wt.isStale {
+                                // stale folders cannot be removed (nothing on
+                                // disk), but the row still selects the repo
+                                // for pruning so the click is not a dead spot
+                                if selectedStaleRepoIDs.contains(repo.id) {
+                                    selectedStaleRepoIDs.remove(repo.id)
+                                } else {
+                                    selectedStaleRepoIDs.insert(repo.id)
+                                }
                             }
                         }
                         if let branch = pair.branch {
@@ -930,6 +936,14 @@ struct WorktreeRow: View {
         .contentShape(Rectangle())
         .onTapGesture { onToggle() }
         .onTapGesture(count: 2) { showDetail = true }
+        .contextMenu {
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(entry.path, forType: .string)
+            } label: {
+                Label(String(localized: "Copy Worktree Path"), systemImage: "doc.on.doc")
+            }
+        }
         .popover(isPresented: $showDetail) {
             worktreeDetail
         }
@@ -1047,6 +1061,14 @@ struct BranchRow: View {
         .contentShape(Rectangle())
         .onTapGesture { onToggle() }
         .onTapGesture(count: 2) { showDetail = true }
+        .contextMenu {
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(entry.name, forType: .string)
+            } label: {
+                Label(String(localized: "Copy Branch Name"), systemImage: "doc.on.doc")
+            }
+        }
         .popover(isPresented: $showDetail) {
             branchDetail
         }

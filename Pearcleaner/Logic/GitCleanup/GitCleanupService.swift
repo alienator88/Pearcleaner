@@ -197,14 +197,11 @@ final class GitCleanupService: GitCleanupServicing {
         if let out = try? runGitSync(["rev-parse", "--is-bare-repository"], cwd: dir) {
             isBare = out.trimmingCharacters(in: .whitespacesAndNewlines) == "true"
         }
-        var defaultBranch: String? = nil
-        if !isBare, let out = try? runGitSync(["symbolic-ref", "--short", "HEAD"], cwd: dir) {
-            let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
-            defaultBranch = trimmed.isEmpty ? nil : trimmed
-        } else if isBare, let out = try? runGitSync(["symbolic-ref", "--short", "HEAD"], cwd: dir) {
-            let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
-            defaultBranch = trimmed.isEmpty ? nil : trimmed
-        }
+        // default branch must be the repo's real trunk, not whatever the
+        // main checkout happens to sit on: HEAD as the source would label
+        // the checked-out branch "default" and hide the return-to-default
+        // action exactly when it is needed
+        let defaultBranch = defaultBranchName(repoID: dir.path)
         // git resolves /var to /private/var etc, so normalize the repo root
         // the same way git reports worktree paths
         let path = dir.standardizedFileURL.resolvingSymlinksInPath().path
