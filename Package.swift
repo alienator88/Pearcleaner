@@ -227,6 +227,7 @@ let package = Package(
                 "Shared/UserProcessEnvironment.swift"
             ],
             sources: [
+                "Pearcleaner/Logic/SortDirection.swift",
                 "Pearcleaner/Logic/GitCleanup/GitCleanupModels.swift",
                 "Pearcleaner/Logic/GitCleanup/GitCleanupService.swift"
             ]
