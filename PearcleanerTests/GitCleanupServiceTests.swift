@@ -217,6 +217,64 @@ final class GitCleanupServiceTests {
         #expect(!FileManager.default.fileExists(atPath: wt.path))
     }
 
+    @Test func parallelRemoveWorktreesAcrossReposSucceeds() async throws {
+        // two repos, two linked worktrees each: all four removals run concurrently
+        let first = try makeFixtureRepo(name: "repo-par-a")
+        let second = try makeFixtureRepo(name: "repo-par-b")
+        let wtA1 = try addWorktree(to: first, name: "wt-par-a1", branch: "feat/par-a1")
+        let wtA2 = try addWorktree(to: first, name: "wt-par-a2", branch: "feat/par-a2")
+        let wtB1 = try addWorktree(to: second, name: "wt-par-b1", branch: "feat/par-b1")
+        let wtB2 = try addWorktree(to: second, name: "wt-par-b2", branch: "feat/par-b2")
+
+        let infoA = repoInfo(first)
+        let infoB = repoInfo(second)
+        let aEntries = try await service.loadWorktrees(repo: infoA).filter { !$0.isMainWorktree }
+        let bEntries = try await service.loadWorktrees(repo: infoB).filter { !$0.isMainWorktree }
+        let all = aEntries + bEntries
+        #expect(all.count == 4)
+
+        await withTaskGroup(of: Void.self) { group in
+            for entry in all {
+                group.addTask { [service] in
+                    try? await service.removeWorktree(entry, force: false)
+                }
+            }
+        }
+
+        for wt in [wtA1, wtA2, wtB1, wtB2] {
+            #expect(!FileManager.default.fileExists(atPath: wt.path))
+        }
+        let afterA = try await service.loadWorktrees(repo: infoA)
+        #expect(afterA.count == 1 && afterA.first!.isMainWorktree)
+        let afterB = try await service.loadWorktrees(repo: infoB)
+        #expect(afterB.count == 1 && afterB.first!.isMainWorktree)
+    }
+
+    @Test func concurrentBranchDeletesInOneRepoSucceed() async throws {
+        // two merged branches in one repo deleted concurrently: git's own
+        // packed-refs lock serializes the ref updates, both must be gone
+        let repo = try makeFixtureRepo()
+        try addMergedBranch(to: repo, name: "merged-par-1")
+        try addMergedBranch(to: repo, name: "merged-par-2")
+        let info = repoInfo(repo)
+
+        let entries = try await service.loadBranches(repo: info)
+        let toDelete = entries.filter { $0.name == "merged-par-1" || $0.name == "merged-par-2" }
+        #expect(toDelete.count == 2)
+
+        await withTaskGroup(of: Void.self) { group in
+            for entry in toDelete {
+                group.addTask { [service] in
+                    try? await service.deleteBranch(entry)
+                }
+            }
+        }
+
+        let after = try await service.loadBranches(repo: info)
+        #expect(!after.contains { $0.name == "merged-par-1" })
+        #expect(!after.contains { $0.name == "merged-par-2" })
+    }
+
     @Test func removeWorktreeRefusesStale() async throws {
         let repo = try makeFixtureRepo()
         let stale = try addWorktree(to: repo, name: "wt-stale2", branch: "feat/stale2")
