@@ -997,130 +997,6 @@
         }
       }
     },
-    "Select deletable branches" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select deletable branches"
-          }
-        }
-      }
-    },
     "The password prompt is the standard macOS administrator dialog, the same one installers use. Each prompt covers one session; locking the screen or quitting Pearcleaner ends it." : {
       "localizations" : {
         "de" : {
@@ -73937,6 +73813,254 @@
         }
       }
     },
+    "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on."
+          }
+        }
+      }
+    },
+    "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted."
+          }
+        }
+      }
+    },
     "Select all files in this category" : {
       "localizations" : {
         "de" : {
@@ -101787,130 +101911,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Select merged branches"
-          }
-        }
-      }
-    },
-    "Select prunable entries" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select prunable entries"
           }
         }
       }

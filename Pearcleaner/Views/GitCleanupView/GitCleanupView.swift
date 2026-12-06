@@ -136,14 +136,14 @@ struct GitCleanupView: View {
             } label: {
                 Text(String(localized: "Deletable"))
             }
-            .buttonStyle(SimpleButtonStyle(icon: "scissors", label: String(localized: "Deletable"), help: String(localized: "Select deletable branches")))
+            .buttonStyle(SimpleButtonStyle(icon: "scissors", label: String(localized: "Deletable"), help: String(localized: "Select all branches that are safe to delete: merged into the default branch, or squash-merged. Worktrees checked out on them are selected too. Unmerged branches are only included when the unmerged toggle is on.")))
             .disabled(deletableBranchIDs.isEmpty || engine.isOperating)
             Button {
                 selectedStaleRepoIDs = staleRepoIDs
             } label: {
                 Text(String(localized: "Prunable"))
             }
-            .buttonStyle(SimpleButtonStyle(icon: "gobackward.minus", label: String(localized: "Prunable"), help: String(localized: "Select prunable entries")))
+            .buttonStyle(SimpleButtonStyle(icon: "gobackward.minus", label: String(localized: "Prunable"), help: String(localized: "Select all repositories with stale worktree entries, folders that no longer exist on disk. Pruning clears the leftover metadata only, no files are deleted.")))
             .disabled(staleRepoIDs.isEmpty || engine.isOperating)
             Button {
                 selectedWorktreeIDs = []
