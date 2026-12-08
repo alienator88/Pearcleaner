@@ -26,6 +26,7 @@
 		C75AED102EC259C800824CCD /* UndoHistoryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = C75AED0F2EC259C800824CCD /* UndoHistoryManager.swift */; };
 		C76EDCD62C45DC82000CF29D /* AlinFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = C76EDCD52C45DC82000CF29D /* AlinFoundation */; };
 		C77020292EA94D0A00240D58 /* FuzzySearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = C77020282EA94D0A00240D58 /* FuzzySearch.swift */; };
+		C7PRUNE00240000000000001 /* PruneableSearcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7PRUNE00240000000000002 /* PruneableSearcher.swift */; };
 		C770B6ED2E78DF9D005A0ABD /* Glass.icon in Resources */ = {isa = PBXBuildFile; fileRef = C770B6EC2E78DF9D005A0ABD /* Glass.icon */; };
 		C770D7DB2CE7C9AD00B3492A /* DevelopmentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C770D7DA2CE7C9A100B3492A /* DevelopmentView.swift */; };
 		C7DD000BDE00000100000002 /* DevEnvProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7DD000ADE00000100000001 /* DevEnvProcess.swift */; };
@@ -146,6 +147,7 @@
 		C75AED0D2EC259A900824CCD /* DeleteHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteHistoryView.swift; sourceTree = "<group>"; };
 		C75AED0F2EC259C800824CCD /* UndoHistoryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UndoHistoryManager.swift; sourceTree = "<group>"; };
 		C77020282EA94D0A00240D58 /* FuzzySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FuzzySearch.swift; sourceTree = "<group>"; };
+		C7PRUNE00240000000000002 /* PruneableSearcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PruneableSearcher.swift; sourceTree = "<group>"; };
 		C770B6EC2E78DF9D005A0ABD /* Glass.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Glass.icon; sourceTree = "<group>"; };
 		C770D7DA2CE7C9A100B3492A /* DevelopmentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevelopmentView.swift; sourceTree = "<group>"; };
 		C7DD000ADE00000100000001 /* DevEnvProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevEnvProcess.swift; sourceTree = "<group>"; };
@@ -245,6 +247,8 @@
 		C7E1A5B32F0C3D1200B4A771 /* SpaceLens */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = SpaceLens; sourceTree = "<group>"; };
 		C7AA1B2F2F1A0B1C00DE0001 /* GitCleanup */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = GitCleanup; sourceTree = "<group>"; };
 		C7AA1B2F2F1A0B1C00DE0002 /* GitCleanupView */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = GitCleanupView; sourceTree = "<group>"; };
+
+		C7JUNK100240000000000003 /* SystemJunkView */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = SystemJunkView; sourceTree = "<group>"; };
 		C7TEST0022C00000000000002 /* PearcleanerTests */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (C7TEST00D2C0000000000000D /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = PearcleanerTests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
@@ -390,12 +394,29 @@
 			children = (
 				C77B90032AF18E2E009CC655 /* PearcleanerApp.swift */,
 				C786F1A72C29E599001B3800 /* Builds */,
+				C7PRUNE00240000000000003 /* Search */,
 				C76D084F2AF84E0100D07867 /* Resources */,
 				C77B901F2AF1B390009CC655 /* Views */,
 				C74649EF2E480111002D1C63 /* Style */,
 				C72893072AFD442600C8C1CD /* Logic */,
 			);
 			path = Pearcleaner;
+			sourceTree = "<group>";
+		};
+		C7PRUNE00240000000000003 /* Search */ = {
+			isa = PBXGroup;
+			children = (
+				C7PRUNE00240000000000004 /* PruneableSearch */,
+			);
+			path = Search;
+			sourceTree = "<group>";
+		};
+		C7PRUNE00240000000000004 /* PruneableSearch */ = {
+			isa = PBXGroup;
+			children = (
+				C7PRUNE00240000000000002 /* PruneableSearcher.swift */,
+			);
+			path = PruneableSearch;
 			sourceTree = "<group>";
 		};
 		C77B901F2AF1B390009CC655 /* Views */ = {
@@ -416,6 +437,8 @@
 				C71DC3392EAAAFF000503474 /* Components */,
 				C76073F32E3C1C2C003957A7 /* FilesView */,
 				C7AA1B2F2F1A0B1C00DE0002 /* GitCleanupView */,
+
+				C7JUNK100240000000000003 /* SystemJunkView */,
 				C74649E62E48000C002D1C63 /* LipoView */,
 				C74649FA2E48076B002D1C63 /* Settings */,
 				C74649EA2E48008A002D1C63 /* ZombieView */,
@@ -491,6 +514,8 @@
 				C7C693FC2E9D74D50081CF25 /* AppsUpdaterView */,
 				C7AA1B2F2F1A0B1C00DE0001 /* GitCleanup */,
 				C7AA1B2F2F1A0B1C00DE0002 /* GitCleanupView */,
+
+				C7JUNK100240000000000003 /* SystemJunkView */,
 				C7E1A5B22F0C3D1100B4A771 /* SpaceLens */,
 				C7E1A5B32F0C3D1200B4A771 /* SpaceLens */,
 				C75E82DD2E8C58380090C3B1 /* Shared */,
@@ -684,6 +709,7 @@
 				C7DD49EA2BAB4D8100CCBA16 /* AppInfoFetch.swift in Sources */,
 				C75AED102EC259C800824CCD /* UndoHistoryManager.swift in Sources */,
 				C7CC10E42E94734E0057B7E2 /* ProcessEnv.swift in Sources */,
+				C7PRUNE00240000000000001 /* PruneableSearcher.swift in Sources */,
 				C74422432E494D830002D277 /* PackageView.swift in Sources */,
 				C77B90162AF19377009CC655 /* AppState.swift in Sources */,
 				C7DD49EE2BAB7F6000CCBA16 /* ReversePathsFetch.swift in Sources */,

@@ -362,7 +362,19 @@ enum DevPathCatalog {
         ]),
         DevEnvironment(name: "VirtualBox", entries: [
             DevPathEntry("~/Library/Caches/VirtualBox/", .cache),
-            DevPathEntry("~/Library/VirtualBox/Logs/", .logs)
+            DevPathEntry("~/Library/VirtualBox/Logs/", .logs),
+            DevPathEntry("~/VirtualBox VMs/", .vmDisks)
+        ]),
+        DevEnvironment(name: "VMware Fusion", entries: [
+            DevPathEntry("~/Library/Application Support/VMware Fusion/", .cache),
+            DevPathEntry("~/Library/Logs/VMware Fusion/", .logs),
+            DevPathEntry("~/Documents/Virtual Machines.localized/", .vmDisks)
+        ]),
+        DevEnvironment(name: "Parallels Desktop", entries: [
+            DevPathEntry("~/Library/Logs/Parallels/", .logs),
+            DevPathEntry("~/Library/Caches/Parallels/", .cache),
+            DevPathEntry("~/Library/Preferences/Parallels/", .cache),
+            DevPathEntry("~/Parallels/", .vmDisks)
         ]),
         DevEnvironment(name: "VS Code", entries: [
             DevPathEntry("~/Library/Application Support/Code/Cache", .cache),
