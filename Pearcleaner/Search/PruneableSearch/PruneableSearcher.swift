@@ -86,8 +86,18 @@ class PruneableSearcher {
         "Autosave Information",
         "Cookies",
         "Compose",
-        "Sync Services",
+        "SyncServices",
         "wallpapers"
+    ]
+
+    // KB ScannerID 9 allowlist: only these Apple cache names under the user
+    // temp tree (var/folders) are ever surfaced, matching CMM's own rules
+    private static let tempCacheNames = [
+        "com.apple.QuickLook.thumbnailcache",
+        "com.apple.appstore",
+        "com.apple.dock.iconcache",
+        "com.apple.Safari/SafeBrowsing.db",
+        "TemporaryItems"
     ]
 
     private static let developerJunkPaths = [
@@ -165,6 +175,8 @@ class PruneableSearcher {
 
         await scanContainers(root: "\(home)/Library/Group Containers", installedBundleIds: installedBundleIds, runningBundleIds: runningBundleIds)
         if Task.isCancelled || shouldStop { return }
+
+        scanTempCaches()
 
         await scanDeveloperJunk()
 
@@ -306,6 +318,45 @@ class PruneableSearcher {
         let parts = entry.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count > 2, parts[0].count == 10, parts[0].allSatisfy({ $0.isLetter || $0.isNumber }) else { return "" }
         return String(parts[0]) + "."
+    }
+
+    // var/folders Apple temp caches: CMM's KB surfaces only an allowlist of
+    // names here, never the whole temp tree
+    private func scanTempCaches()
+    {
+        let tmpRoots = uniqueTempRoots()
+
+        for root in tmpRoots {
+            guard let contents = try? fileManager.contentsOfDirectory(atPath: root) else { continue }
+
+            for entry in contents {
+                if Task.isCancelled || shouldStop { return }
+
+                for allowed in Self.tempCacheNames {
+                    if Task.isCancelled || shouldStop { return }
+                    let candidate = root + "/" + entry + "/" + allowed
+                    guard fileManager.fileExists(atPath: candidate), !isProtected(path: candidate) else { continue }
+                    publish(PruneableItem(path: candidate, category: .caches, size: totalSizeOnDisk(for: URL(fileURLWithPath: candidate))))
+                }
+            }
+        }
+    }
+
+    // Both the per-user var/folders subdir (from TMPDIR) and the shared
+    // var/folders root; deduplicated and only when the parent looks like
+    // a macOS temp tree
+    private func uniqueTempRoots() -> [String]
+    {
+        var roots: [String] = []
+        if let tmpdir = ProcessInfo.processInfo.environment["TMPDIR"],
+           tmpdir.contains("/var/folders/") {
+            roots.append((tmpdir as NSString).standardizingPath)
+        }
+
+        roots.append("/var/folders/zz")
+
+        var seen = Set<String>()
+        return roots.filter { seen.insert($0).inserted }
     }
 
     private func scanDeveloperJunk() async
