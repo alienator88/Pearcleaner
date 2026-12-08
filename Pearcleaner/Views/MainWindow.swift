@@ -112,6 +112,11 @@ struct MainWindow: View {
                                     PluginsView()
                                 }
 
+                            case .systemJunk:
+                                withConsole {
+                                    SystemJunkView()
+                                }
+
                             case .fileSearch:
                                 withConsole {
                                     FileSearchView()

@@ -240,6 +240,14 @@ struct AppCommands: Commands {
                     Text("Git Cleanup")
                 }
 
+                Button
+                {
+                    appState.currentPage = .systemJunk
+
+                } label: {
+                    Text("System Junk")
+                }
+
             } label: {
                 Label("Navigate To", systemImage: "location.north.fill")
             }
@@ -275,6 +283,8 @@ struct AppCommands: Commands {
                         NotificationCenter.default.post(name: NSNotification.Name("DevelopmentViewShouldRefresh"), object: nil)
                     case .gitCleanup:
                         NotificationCenter.default.post(name: NSNotification.Name("GitCleanupViewShouldRefresh"), object: nil)
+                    case .systemJunk:
+                        NotificationCenter.default.post(name: NSNotification.Name("SystemJunkViewShouldRefresh"), object: nil)
                     case .fileSearch:
                         NotificationCenter.default.post(name: NSNotification.Name("FileSearchViewShouldRefresh"), object: nil)
                     case .homebrew:
