@@ -7,6 +7,16 @@ import Foundation
 import AppKit
 import AlinFoundation
 
+// Two views need deletion-failure details without owning AppState: the
+// searcher records what FileManagerUndo reported, the view renders it.
+struct PruneableDeletionReport: Equatable {
+    let requested: Int
+    let moved: Int
+    var failedPaths: [String] = []
+
+    var hasFailures: Bool { moved < requested }
+}
+
 enum PruneableCategory: String, CaseIterable {
     case caches
     case logs
@@ -26,7 +36,7 @@ enum PruneableCategory: String, CaseIterable {
     var icon: String
     {
         switch self {
-        case .caches: return "tray.full"
+        case .caches: return "tray.fill"
         case .logs: return "doc.text"
         case .appLeftovers: return "app.dashed"
         case .developerJunk: return "wrench.and.screwdriver"
@@ -58,6 +68,7 @@ class PruneableSearcher {
     private var searchTask: Task<Void, Never>?
 
     var onItemFound: ((PruneableItem) -> Void)?
+    var onDeletionReport: ((PruneableDeletionReport) -> Void)?
     private(set) var items: [PruneableItem] = []
 
     private let bundleIdRegex = try? NSRegularExpression(pattern: "^[a-zA-Z][a-zA-Z0-9]*\\.[a-zA-Z0-9.-]+$")
@@ -96,6 +107,26 @@ class PruneableSearcher {
     init(appState: AppState? = nil)
     {
         self.appState = appState
+    }
+
+    /// Moves the given items to Trash via FileManagerUndo and reports the
+    /// outcome (moved vs requested counts plus failed paths) instead of a
+    /// bare Bool, so callers can surface partial failures.
+    func clean(items: [PruneableItem], bundleName: String) -> PruneableDeletionReport
+    {
+        let urls = items.map { URL(fileURLWithPath: $0.path) }
+        let result = FileManagerUndo.shared.deleteFilesWithResult(at: urls, bundleName: bundleName)
+        let report = PruneableDeletionReport(
+            requested: urls.count,
+            moved: result.movedURLs.count,
+            failedPaths: result.failedURLs.map { $0.path }
+        )
+        let reportHandler = onDeletionReport
+        if !report.hasFailures { return report }
+        updateOnMain {
+            reportHandler?(report)
+        }
+        return report
     }
 
     func stop()

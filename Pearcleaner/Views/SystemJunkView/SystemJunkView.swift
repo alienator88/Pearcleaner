@@ -16,6 +16,8 @@ struct SystemJunkView: View {
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
     @State private var junkItems: [PruneableItem] = []
     @State private var selectedItems: Set<String> = []
+    @State private var deletionFailures: [String] = []
+    @State private var windowController = WindowManager()
     @State private var currentSearcher: PruneableSearcher?
     @State private var lastRefreshDate: Date?
     @State private var searchZ: String = ""
@@ -101,7 +103,7 @@ struct SystemJunkView: View {
                         Text("No system junk found")
                             .font(.title2)
                             .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                        Text("Your caches, logs and leftovers are clean")
+                        Text("Caches, logs, app leftovers and developer junk are clean")
                             .font(.callout)
                             .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
                         Spacer()
@@ -142,6 +144,23 @@ struct SystemJunkView: View {
                         }
                     }
                     .scrollIndicators(scrollIndicators ? .automatic : .never)
+                }
+                if !deletionFailures.isEmpty {
+                    InfoButton(
+                        text: "\(deletionFailures.count) item\(deletionFailures.count == 1 ? "" : "s")" + String(localized: " could not be moved to Trash"),
+                        color: .orange,
+                        label: String(localized: "View Error"),
+                        warning: true,
+                        extraView: AnyView(
+                            Button(String(localized: "View Debug Window")) {
+                                windowController.open(with: ConsoleView(), width: 600, height: 400)
+                            }
+                        )
+                    )
+                    .onDisappear {
+                        deletionFailures.removeAll()
+                    }
+                    .padding(.bottom)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -280,19 +299,30 @@ struct SystemJunkView: View {
     private func handleCleanAction() {
         showCustomAlert(enabled: confirmAlert, title: String(localized: "Warning"), message: String(localized: "Move selected items to Trash?"), style: .warning, onOk: {
             Task {
-                let deletedIds = Set(selectedItems)
-                let urls = Array(selectedItems.compactMap { id in junkItems.first(where: { $0.id == id })?.path }.map { URL(fileURLWithPath: $0) })
+                let selected = junkItems.filter { selectedItems.contains($0.id) }
+                let urls = selected.map { URL(fileURLWithPath: $0.path) }
                 let bundleName = "System Junk (\(urls.count))"
 
                 GlobalConsoleManager.shared.appendOutput("Moving \(urls.count) item(s) to Trash...\n", source: "System Junk")
 
-                let result = FileManagerUndo.shared.deleteFiles(at: urls, bundleName: bundleName)
-                if result {
-                    GlobalConsoleManager.shared.appendOutput("✓ Completed moving \(urls.count) item(s) to Trash\n", source: "System Junk")
+                let report = FileManagerUndo.shared.deleteFilesWithResult(at: urls, bundleName: bundleName)
+                let movedPaths = Set(report.movedURLs.map { $0.path })
+                let movedIds = Set(selected.filter { movedPaths.contains($0.path) }.map { $0.id })
 
-                    updateOnMain {
-                        junkItems.removeAll { deletedIds.contains($0.id) }
-                        selectedItems.subtract(deletedIds)
+                if report.allSucceeded {
+                    GlobalConsoleManager.shared.appendOutput("✓ Completed moving \(urls.count) item(s) to Trash\n", source: "System Junk")
+                } else {
+                    let failedPaths = report.failedURLs.map { $0.path }
+                    GlobalConsoleManager.shared.appendOutput("✓ Moved \(report.movedURLs.count) of \(urls.count), \(failedPaths.count) failed\n", source: "System Junk")
+                    appState.trashError = true
+                    appState.trashErrorMessage = failedPaths.joined(separator: "\n")
+                }
+
+                updateOnMain {
+                    junkItems.removeAll { movedIds.contains($0.id) }
+                    selectedItems.subtract(movedIds)
+                    if !report.allSucceeded {
+                        deletionFailures = report.failedURLs.map { $0.path }
                     }
                 }
             }
@@ -363,6 +393,7 @@ struct SystemJunkCategoryView: View {
                 EmptyView()
             }
             .buttonStyle(CircleCheckboxButtonStyle(isSelected: isSelected))
+            .accessibilityLabel(isSelected ? String(localized: "Deselect category") : String(localized: "Select category"))
 
             Button(action: onToggleExpand) {
                 HStack(spacing: 8) {
@@ -409,6 +440,7 @@ struct SystemJunkItemRow: View {
                 EmptyView()
             }
             .buttonStyle(CircleCheckboxButtonStyle(isSelected: isSelected))
+            .accessibilityLabel(isSelected ? String(localized: "Deselect item") : String(localized: "Select item"))
 
             if let iconImage = getIconForFileOrFolderNS(atPath: URL(fileURLWithPath: item.path)).map(Image.init(nsImage:)) {
                 iconImage
@@ -436,6 +468,7 @@ struct SystemJunkItemRow: View {
             .onTapGesture {
                 NSWorkspace.shared.selectFile(item.path, inFileViewerRootedAtPath: URL(fileURLWithPath: item.path).deletingLastPathComponent().path)
             }
+            .help(String(localized: "View in Finder"))
 
             Spacer()
 
@@ -456,10 +489,10 @@ struct SystemJunkItemRow: View {
         .padding(.vertical, 6)
         .padding(.horizontal, 26)
         .contextMenu {
-            Button("Copy Path") {
+            Button(String(localized: "Copy Path")) {
                 copyToClipboard(text: item.path)
             }
-            Button("View in Finder") {
+            Button(String(localized: "View in Finder")) {
                 NSWorkspace.shared.selectFile(item.path, inFileViewerRootedAtPath: URL(fileURLWithPath: item.path).deletingLastPathComponent().path)
             }
         }
