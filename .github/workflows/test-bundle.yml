@@ -118,6 +118,19 @@ jobs:
             "SELECT client, auth_value FROM access WHERE service='kTCCServiceAccessibility' AND client LIKE '%Pearcleaner.app%';"
           set -e
 
+      - name: Run frontmost sorting interaction tests
+        env:
+          PEARCLEANER_TESTS_ALLOW_FRONTMOST: "1"
+        run: |
+          xcodebuild test \
+            -project Pearcleaner.xcodeproj \
+            -scheme "Pearcleaner Debug" \
+            -destination "platform=macOS" \
+            -only-testing:PearcleanerTests/SortingControlsInteractionTests \
+            -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_IDENTITY=- CODE_SIGNING_REQUIRED=NO
+
       - name: Run tests
         env:
           ONLY_TESTING: ${{ inputs.only_testing }}
