@@ -118,18 +118,6 @@ jobs:
             "SELECT client, auth_value FROM access WHERE service='kTCCServiceAccessibility' AND client LIKE '%Pearcleaner.app%';"
           set -e
 
-      - name: Run frontmost sorting interaction tests
-        run: |
-          xcodebuild test \
-            -project Pearcleaner.xcodeproj \
-            -scheme "Pearcleaner Frontmost Sorting" \
-            -destination "platform=macOS" \
-            -only-testing:PearcleanerTests/SortingControlsInteractionTests \
-            -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/derived" \
-            TEST_RUNNER_PEARCLEANER_TESTS_ALLOW_FRONTMOST=1 \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_IDENTITY=- CODE_SIGNING_REQUIRED=NO
-
       - name: Run tests
         env:
           ONLY_TESTING: ${{ inputs.only_testing }}
@@ -142,6 +130,24 @@ jobs:
             "-only-testing:$TEST_SELECTOR" \
             -derivedDataPath "$RUNNER_TEMP/derived" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_IDENTITY=- CODE_SIGNING_REQUIRED=NO
+
+      # Frontmost tests run last: they activate and drive the real app on
+      # the runner's GUI session, and whatever they leave behind (open menus,
+      # a live app process) has nothing after it to break. A leftover host
+      # from this step is what previously wedged the full battery when the
+      # order was reversed, so also kill the app on exit.
+      - name: Run frontmost sorting interaction tests
+        run: |
+          xcodebuild test \
+            -project Pearcleaner.xcodeproj \
+            -scheme "Pearcleaner Frontmost Sorting" \
+            -destination "platform=macOS" \
+            -only-testing:PearcleanerTests/SortingControlsInteractionTests \
+            -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            TEST_RUNNER_PEARCLEANER_TESTS_ALLOW_FRONTMOST=1 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_IDENTITY=- CODE_SIGNING_REQUIRED=NO
+          pkill -x Pearcleaner || true
 
       - name: Capture TCC accessibility decisions
         if: always()
