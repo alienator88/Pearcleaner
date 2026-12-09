@@ -127,6 +127,7 @@ jobs:
             -only-testing:PearcleanerTests/SortingControlsInteractionTests \
             -parallel-testing-enabled NO \
             -derivedDataPath "$RUNNER_TEMP/derived" \
+            TEST_RUNNER_PEARCLEANER_TESTS_ALLOW_FRONTMOST=1 \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_IDENTITY=- CODE_SIGNING_REQUIRED=NO
 
       - name: Run tests
