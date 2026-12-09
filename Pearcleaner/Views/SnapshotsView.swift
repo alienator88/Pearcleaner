@@ -50,8 +50,11 @@ struct SnapshotsView: View {
             .frame(minWidth: 680, minHeight: 380)
         }
         .onAppear {
-            if snapshots.isEmpty && !isLoading {
+            if appState.snapshotLastRefresh == nil {
                 refreshSnapshots()
+            } else if !isLoading {
+                snapshots = appState.snapshotItems
+                lastRefreshDate = appState.snapshotLastRefresh
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("SnapshotsViewShouldRefresh"))) { _ in
@@ -237,6 +240,8 @@ struct SnapshotsView: View {
                 self.snapshots = parsed
                 self.isLoading = false
                 self.lastRefreshDate = Date()
+                appState.snapshotItems = self.snapshots
+                appState.snapshotLastRefresh = self.lastRefreshDate
 
                 if success {
                     GlobalConsoleManager.shared.appendOutput("✓ Found \(parsed.count) snapshot\(parsed.count == 1 ? "" : "s")\n", source: CurrentPage.snapshots.title)

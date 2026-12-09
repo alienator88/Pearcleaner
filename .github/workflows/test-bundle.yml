@@ -22,7 +22,7 @@ jobs:
     # AXDriver API drift) and runs the battery. CI runners own their screen,
     # so the focus-free design is what makes the run safe; the frontmost
     # menu test stays opt-in and skips by default.
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

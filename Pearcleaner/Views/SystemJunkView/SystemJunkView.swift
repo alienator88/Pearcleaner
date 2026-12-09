@@ -14,6 +14,8 @@ struct SystemJunkView: View {
     @AppStorage("settings.general.confirmAlert") private var confirmAlert: Bool = false
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
+    @AppStorage("settings.general.selectedSortSystemJunk") private var selectedSort: SortOptionList = .name
+    @AppStorage("settings.general.sortDirectionSystemJunk") private var sortDirection: SortDirection = .ascending
     @State private var junkItems: [PruneableItem] = []
     @State private var selectedItems: Set<String> = []
     @State private var deletionFailures: [String] = []
@@ -29,6 +31,32 @@ struct SystemJunkView: View {
                 || item.name.localizedCaseInsensitiveContains(searchZ)
                 || item.path.localizedCaseInsensitiveContains(searchZ)
         }
+    }
+
+    private func sortedForDisplay(_ items: [PruneableItem]) -> [PruneableItem] {
+        switch selectedSort {
+        case .size:
+            return sortDirection.sorted(items) { $0.size < $1.size }
+        case .age:
+            let itemsWithAge = items.map { (item: $0, age: junkItemAge($0)) }
+            return itemsWithAge.sorted { left, right in
+                switch (left.age, right.age) {
+                case let (leftDate?, rightDate?):
+                    return sortDirection.applied(to: leftDate < rightDate)
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: return false
+                }
+            }.map(\.item)
+        default:
+            return sortDirection.sorted(items) { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+    }
+
+    /// Modification date ranks stale junk; missing dates sink in both directions.
+    private func junkItemAge(_ item: PruneableItem) -> Date? {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: item.path)
+        return attrs?[.modificationDate] as? Date
     }
 
     private var totalSize: Int64 {
@@ -113,7 +141,7 @@ struct SystemJunkView: View {
                     ScrollView() {
                         LazyVStack(spacing: 8) {
                             ForEach(PruneableCategory.allCases, id: \.self) { category in
-                                let categoryItems = filteredItems.filter { $0.category == category }
+                                let categoryItems = sortedForDisplay(filteredItems.filter { $0.category == category })
 
                                 if !categoryItems.isEmpty {
                                     SystemJunkCategoryView(
@@ -212,8 +240,11 @@ struct SystemJunkView: View {
             }
         }
         .onAppear {
-            if junkItems.isEmpty && appState.showProgress == false {
+            if appState.systemJunkItems.isEmpty && appState.systemJunkLastRefresh == nil {
                 startSearch()
+            } else if appState.showProgress == false {
+                junkItems = appState.systemJunkItems
+                lastRefreshDate = appState.systemJunkLastRefresh
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("SystemJunkViewShouldRefresh"))) { _ in
@@ -243,6 +274,19 @@ struct SystemJunkView: View {
                     Label("Console", systemImage: consoleManager.showConsole ? "terminal.fill" : "terminal")
                 }
                 .help("Toggle console output")
+
+                Button {
+                    let sortOptions: [SortOptionList] = [.size, .name, .age]
+                    let current = sortOptions.contains(selectedSort) ? selectedSort : .size
+                    let nextIndex = (sortOptions.firstIndex(of: current)! + 1) % sortOptions.count
+                    selectedSort = sortOptions[nextIndex]
+                    sortDirection = selectedSort.defaultDirection
+                } label: {
+                    Label(selectedSort.title, systemImage: selectedSort.systemImage)
+                }
+                .help("Sort by \(selectedSort.title). Click to cycle through options")
+
+                SortDirectionToggle(direction: $sortDirection)
 
                 if appState.showProgress {
                     Button {
@@ -277,7 +321,9 @@ struct SystemJunkView: View {
 
             searcher.pruneableSearch {
                 updateOnMain {
-                    self.lastRefreshDate = Date()
+                    self.appState.systemJunkItems = junkItems
+                    self.appState.systemJunkLastRefresh = Date()
+                    self.lastRefreshDate = appState.systemJunkLastRefresh
                     self.currentSearcher = nil
                     appState.showProgress = false
                     GlobalConsoleManager.shared.appendOutput("✓ System Junk scan complete\n", source: "System Junk")
@@ -320,6 +366,7 @@ struct SystemJunkView: View {
 
                 updateOnMain {
                     junkItems.removeAll { movedIds.contains($0.id) }
+                    appState.systemJunkItems = junkItems
                     selectedItems.subtract(movedIds)
                     if !report.allSucceeded {
                         deletionFailures = report.failedURLs.map { $0.path }

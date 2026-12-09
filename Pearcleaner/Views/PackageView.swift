@@ -239,8 +239,12 @@ struct PackageView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding([.horizontal], 20)
         .onAppear {
-            if packages.isEmpty {
+            if appState.packageLastRefresh == nil {
                 refreshPackages()
+            } else if !isLoading {
+                packages = appState.packageItems
+                packageIds = packages.map(\.packageId)
+                lastRefreshDate = appState.packageLastRefresh
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("PackagesViewShouldRefresh"))) { _ in
@@ -377,6 +381,8 @@ struct PackageView: View {
                 self.packages = loadedPackages
                 self.packageIds = loadedPackages.map { $0.packageId }
                 self.lastRefreshDate = Date()
+                appState.packageItems = self.packages
+                appState.packageLastRefresh = self.lastRefreshDate
                 self.isLoading = false
                 GlobalConsoleManager.shared.appendOutput("✓ Loaded \(loadedPackages.count) packages\n", source: CurrentPage.packages.title)
             }
@@ -474,6 +480,7 @@ struct PackageView: View {
                 // Remove the package from the local array
                 packages.removeAll { $0.packageId == package.packageId }
                 packageIds.removeAll { $0 == package.packageId }
+                appState.packageItems = packages
 
                 // Also remove from expanded packages if it was expanded
                 expandedPackages.remove(package.packageId)
@@ -641,6 +648,7 @@ struct PackageView: View {
                 // Remove the package from the local array
                 packages.removeAll { $0.packageId == package.packageId }
                 packageIds.removeAll { $0 == package.packageId }
+                appState.packageItems = packages
 
                 // Also remove from expanded packages if it was expanded
                 expandedPackages.remove(package.packageId)

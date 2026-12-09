@@ -51,6 +51,27 @@ class AppState: ObservableObject {
     // Per-app sensitivity level (session-only, not persisted)
     @Published var perAppSensitivity: [String: SearchSensitivityLevel] = [:]
 
+    // MARK: - Page scan caches
+    // MainWindow rebuilds every page view on each switch, so @State inside
+    // those views dies with the view. Results live here instead, and each
+    // page's refresh timestamp doubles as its scanned-once marker: nil =
+    // never scanned, so the view scans on first appear only, and any later
+    // appear shows the cache. Refresh buttons and the menu's ShouldRefresh
+    // notifications remain the explicit ways to rescan.
+    @Published var zombieLastRefresh: Date?
+    @Published var packageItems: [PackageInfo] = []
+    @Published var packageLastRefresh: Date?
+    @Published var pluginItems: [PluginInfo] = []
+    @Published var pluginLastRefresh: Date?
+    @Published var serviceItems: [LaunchItem] = []
+    @Published var serviceLastRefresh: Date?
+    @Published var snapshotItems: [TMSnapshot] = []
+    @Published var snapshotLastRefresh: Date?
+    @Published var systemJunkItems: [PruneableItem] = []
+    @Published var systemJunkLastRefresh: Date?
+    @Published var devVMGroupsByTool: [String: [VMContainerGroup]] = [:]
+    @Published var devVMScanDone: Date?
+
     func getBundleSize(for appInfo: AppInfo, updateState: @escaping (Int64) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             // Step 1: Check if the size is available and not 0 in the sortedApps cache

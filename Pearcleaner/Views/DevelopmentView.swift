@@ -30,6 +30,7 @@ struct EnvironmentCleanerView: View {
     @AppStorage("settings.development.sortDirectionTouched") private var directionTouched = false
     @State private var vmGroupsByTool: [String: [VMContainerGroup]] = [:]
     @State private var vmScanActive = false
+    @State private var vmScanNeedsRefresh = false
 
     // MARK: - Data from the engine
 
@@ -142,7 +143,11 @@ struct EnvironmentCleanerView: View {
     }
 
     private func refreshVMScan() {
-        guard !vmScanActive else { return }
+        guard !vmScanActive else {
+            vmScanNeedsRefresh = true
+            return
+        }
+        vmScanNeedsRefresh = false
         vmScanActive = true
         VMContainerScanner.scanStreaming(
             onResult: { tool, groups in
@@ -150,9 +155,14 @@ struct EnvironmentCleanerView: View {
             },
             onComplete: {
                 vmScanActive = false
+                appState.devVMGroupsByTool = vmGroupsByTool
+                appState.devVMScanDone = Date()
                 let detected = VMContainerPresentation.detectedToolCount(for: vmGroupsByTool)
                 if detected > 0 {
                     GlobalConsoleManager.shared.appendOutput("✓ Scanned VM and container runtimes (\(detected) tool\(detected == 1 ? "" : "s") detected)\n", source: CurrentPage.development.title)
+                }
+                if vmScanNeedsRefresh {
+                    refreshVMScan()
                 }
             }
         )
@@ -461,8 +471,14 @@ struct EnvironmentCleanerView: View {
             if appState.selectedEnvironment == nil {
                 appState.selectedEnvironment = PathEnv(name: "All", paths: [])
             }
-            devEngine.analyzeIfNeeded()
-            refreshVMScan()
+            if !devEngine.hasCompletedOnce {
+                devEngine.analyzeIfNeeded()
+            }
+            if appState.devVMScanDone == nil {
+                refreshVMScan()
+            } else if !vmScanActive {
+                vmGroupsByTool = appState.devVMGroupsByTool
+            }
             // Upgrade installing the toggle must look exactly like before:
             // until the user flips anything, the persisted direction yields
             // to the key's defaultDirection. Once touched, the user's choice

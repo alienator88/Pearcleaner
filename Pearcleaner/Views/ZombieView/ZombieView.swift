@@ -300,7 +300,7 @@ struct ZombieView: View {
             .transition(.opacity)
             .onAppear {
                 if lastRefreshDate == nil {
-                    lastRefreshDate = Date()
+                    lastRefreshDate = appState.zombieLastRefresh
                 }
             }
             .onChange(of: appState.zombieFile.fileSize) { _ in
@@ -335,7 +335,12 @@ struct ZombieView: View {
                 showAlert = true
             } else {
                 // Only trigger scan if warning has been acknowledged
-                startFileScan()
+                // and no cached scan exists yet
+                if appState.zombieLastRefresh == nil {
+                    startFileScan()
+                } else {
+                    lastRefreshDate = appState.zombieLastRefresh
+                }
             }
             // Upgrade installing the toggle must look exactly like before:
             // until the user flips anything, the persisted direction yields
@@ -458,6 +463,7 @@ struct ZombieView: View {
             searcher.reversePathsSearch {
                 updateOnMain {
                     self.lastRefreshDate = Date()
+                    appState.zombieLastRefresh = self.lastRefreshDate
                     self.currentSearcher = nil
                     GlobalConsoleManager.shared.appendOutput("✓ Completed orphan file search\n", source: CurrentPage.orphans.title)
                 }
@@ -494,6 +500,7 @@ struct ZombieView: View {
                     if selectedZombieItemsLocal.count == appState.zombieFile.fileSize.keys.count {
                         updateOnMain {
                             appState.zombieFile = .empty
+                            appState.zombieLastRefresh = nil
                             searchZ = ""
                             withAnimation(Animation.easeInOut(duration: animationEnabled ? 0.35 : 0)) {
                                 appState.currentView = .empty
