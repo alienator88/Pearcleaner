@@ -42,6 +42,8 @@ struct DaemonView: View {
     @State private var isLoading: Bool = false
     @State private var lastRefreshDate: Date?
     @State private var selectedFilter: LaunchItemFilter = .all
+    @State private var selectedSort: LaunchItemSortOption = .name
+    @State private var sortDirection: SortDirection = .ascending
     @State private var searchText: String = ""
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
     
@@ -66,6 +68,20 @@ struct DaemonView: View {
             }
         }
     }
+
+    enum LaunchItemSortOption: String, CaseIterable {
+        case name = "Name"
+        case type = "Type"
+        case status = "Status"
+
+        var systemImage: String {
+            switch self {
+            case .name: "list.bullet"
+            case .type: "square.stack.3d.up"
+            case .status: "circle.lefthalf.filled"
+            }
+        }
+    }
     
     private var filteredItems: [LaunchItem] {
         var items = launchItems.filter { !$0.label.hasPrefix("com.apple.") }
@@ -82,19 +98,42 @@ struct DaemonView: View {
         // Apply type/status filter
         switch selectedFilter {
         case .all:
-            return items
+            break
         case .loaded:
-            return items.filter { isItemLoaded($0) }
+            items = items.filter { isItemLoaded($0) }
         case .unloaded:
-            return items.filter { !isItemLoaded($0) }
+            items = items.filter { !isItemLoaded($0) }
         case .running:
-            return items.filter { isItemRunning($0) }
+            items = items.filter { isItemRunning($0) }
         case .agents:
-            return items.filter { $0.type == .agent }
+            items = items.filter { $0.type == .agent }
         case .daemons:
-            return items.filter { $0.type == .daemon }
+            items = items.filter { $0.type == .daemon }
         case .services:
-            return items.filter { $0.type == .service }
+            items = items.filter { $0.type == .service }
+        }
+
+        return items.sorted { first, second in
+            switch selectedSort {
+            case .name:
+                let nameOrder = first.label.localizedCaseInsensitiveCompare(second.label)
+                if nameOrder != .orderedSame {
+                    return sortDirection.applied(to: nameOrder == .orderedAscending)
+                }
+                return first.path.localizedCaseInsensitiveCompare(second.path) == .orderedAscending
+            case .type:
+                let typeOrder = first.type.rawValue.localizedCaseInsensitiveCompare(second.type.rawValue)
+                if typeOrder != .orderedSame {
+                    return sortDirection.applied(to: typeOrder == .orderedAscending)
+                }
+                return first.label.localizedCaseInsensitiveCompare(second.label) == .orderedAscending
+            case .status:
+                let statusOrder = friendlyStatus(for: first).localizedCaseInsensitiveCompare(friendlyStatus(for: second))
+                if statusOrder != .orderedSame {
+                    return sortDirection.applied(to: statusOrder == .orderedAscending)
+                }
+                return first.label.localizedCaseInsensitiveCompare(second.label) == .orderedAscending
+            }
         }
     }
     
@@ -317,6 +356,22 @@ struct DaemonView: View {
                 }
                 .labelStyle(.titleAndIcon)
                 .menuIndicator(.hidden)
+
+                Menu {
+                    ForEach(LaunchItemSortOption.allCases, id: \.self) { option in
+                        Button {
+                            selectedSort = option
+                        } label: {
+                            Label(option.rawValue, systemImage: option.systemImage)
+                        }
+                    }
+                } label: {
+                    Label(selectedSort.rawValue, systemImage: selectedSort.systemImage)
+                }
+                .labelStyle(.titleAndIcon)
+                .menuIndicator(.hidden)
+
+                SortDirectionToggle(direction: $sortDirection)
 
                 Button {
                     refreshLaunchItems()
