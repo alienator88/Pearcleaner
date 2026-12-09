@@ -549,8 +549,9 @@ final class InteractionHarness: NSObject {
     }
 
     /// Open a menu and pick an item. Activates the app (menu tracking
-    /// requires frontmost), runs the driver's menu route, then orders the
-    /// harness window out so nothing stays onscreen. The caller must
+    /// requires frontmost), runs the driver's menu route. The window stays
+    /// hosted offscreen; ordering it out would unpublish it from the AX
+    /// tree and break every driver query after the pick. The caller must
     /// gate on frontmostMenuTestAllowed().
     func runFrontmostMenuPick(menuLabel: String, itemLabel: String) throws {
         NSApp.activate(ignoringOtherApps: true)
@@ -558,7 +559,6 @@ final class InteractionHarness: NSObject {
         spinLoop(0.3)
         let out = try driveInWindow("menu", menuLabel, itemLabel)
         spinLoop(0.5)
-        window?.orderOut(nil)
         guard out == "OK" else {
             throw XCTSkip("menu route returned \(out)")
         }
