@@ -43,11 +43,69 @@ struct SnapshotsView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                header
-                Divider()
                 content
             }
             .frame(minWidth: 680, minHeight: 380)
+        }
+        .toolbarBackground(.hidden, for: .windowToolbar)
+        .toolbar {
+            TahoeToolbarItem(placement: .navigation) {
+                VStack(alignment: .leading) {
+                    Text(String(localized: "Time Machine local snapshots"))
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
+                        .font(.title2)
+                        .fontWeight(.bold)
+                }
+            }
+
+            ToolbarItem { Spacer() }
+
+            TahoeToolbarItem(isGroup: true) {
+                Button {
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                        consoleManager.showConsole.toggle()
+                    }
+                } label: {
+                    Image(systemName: consoleManager.showConsole ? "terminal.fill" : "terminal")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
+                }
+                .buttonStyle(.borderless)
+                .help(String(localized: "Toggle console output"))
+
+                Button {
+                    refreshSnapshots()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
+                }
+                .buttonStyle(.borderless)
+                .disabled(isLoading || isDeleting)
+                .help(String(localized: "Refresh snapshots"))
+
+                Button {
+                    selectedSnapshot = deletableSnapshots.min { a, b in
+                        (a.date ?? .distantPast) < (b.date ?? .distantPast)
+                    }
+                    if selectedSnapshot != nil {
+                        showDeleteConfirm = true
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        if isDeleting {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "trash")
+                        }
+                        Text(String(localized: "Delete"))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isLoading || isDeleting || deletableSnapshots.isEmpty)
+                .help(String(localized: "Delete the oldest non-system snapshot"))
+            }
         }
         .onAppear {
             if appState.snapshotLastRefresh == nil {
@@ -85,66 +143,6 @@ struct SnapshotsView: View {
         } message: {
             Text(deleteError ?? "")
         }
-    }
-
-    // MARK: Header
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            Text(String(localized: "Time Machine local snapshots"))
-                .font(.title2)
-                .fontWeight(.bold)
-
-            Spacer()
-
-            Button {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                    consoleManager.showConsole.toggle()
-                }
-            } label: {
-                Image(systemName: consoleManager.showConsole ? "terminal.fill" : "terminal")
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
-            }
-            .buttonStyle(.borderless)
-            .help(String(localized: "Toggle console output"))
-            .padding(.trailing, 10)
-
-            Button {
-                refreshSnapshots()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
-            }
-            .buttonStyle(.borderless)
-            .disabled(isLoading || isDeleting)
-            .help(String(localized: "Refresh snapshots"))
-            .padding(.trailing, 10)
-
-            Button {
-                selectedSnapshot = deletableSnapshots.min { a, b in
-                    (a.date ?? .distantPast) < (b.date ?? .distantPast)
-                }
-                if selectedSnapshot != nil {
-                    showDeleteConfirm = true
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    if isDeleting {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: "trash")
-                    }
-                    Text(String(localized: "Delete"))
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(isLoading || isDeleting || deletableSnapshots.isEmpty)
-            .help(String(localized: "Delete the oldest non-system snapshot"))
-        }
-        .padding()
     }
 
     // MARK: Content
