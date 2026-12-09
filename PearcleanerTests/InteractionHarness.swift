@@ -385,10 +385,16 @@ final class InteractionHarness: NSObject {
         return output.hasPrefix("OK")
     }
 
-    /// True when some element's label contains the text.
+    /// True when some element's label contains the text. Polls the whole
+    /// timeout: SwiftUI republishes the toolbar lazily after a menu pick,
+    /// so the first probe can legitimately miss (observed on CI).
     func elementExists(containing text: String, timeout: TimeInterval = 3.0) throws -> Bool {
-        try waitForElement(containing: text, timeout: timeout)
-        return try driveInWindow("exists", text) == "OK"
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if try driveInWindow("exists", text) == "OK" { return true }
+            spinLoop(0.2)
+        }
+        return false
     }
 
     /// Number of elements whose label contains the text.
