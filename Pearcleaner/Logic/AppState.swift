@@ -69,6 +69,8 @@ class AppState: ObservableObject {
     @Published var snapshotLastRefresh: Date?
     @Published var systemJunkItems: [PruneableItem] = []
     @Published var systemJunkLastRefresh: Date?
+    @Published var devVMGroupsByTool: [String: [VMContainerGroup]] = [:]
+    @Published var devVMScanDone: Date?
 
     func getBundleSize(for appInfo: AppInfo, updateState: @escaping (Int64) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {

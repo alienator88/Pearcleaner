@@ -268,8 +268,11 @@ struct DaemonView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding([.horizontal], 20)
         .onAppear {
-            if launchItems.isEmpty {
+            if appState.serviceLastRefresh == nil {
                 refreshLaunchItems()
+            } else if !isLoading {
+                launchItems = appState.serviceItems
+                lastRefreshDate = appState.serviceLastRefresh
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("DaemonViewShouldRefresh"))) { _ in
@@ -340,6 +343,8 @@ struct DaemonView: View {
                     return first.label.localizedCaseInsensitiveCompare(second.label) == .orderedAscending
                 }
                 self.lastRefreshDate = Date()
+                appState.serviceItems = self.launchItems
+                appState.serviceLastRefresh = self.lastRefreshDate
                 self.isLoading = false
                 GlobalConsoleManager.shared.appendOutput("✓ Loaded \(items.count) launch services\n", source: CurrentPage.services.title)
             }

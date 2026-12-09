@@ -150,6 +150,8 @@ struct EnvironmentCleanerView: View {
             },
             onComplete: {
                 vmScanActive = false
+                appState.devVMGroupsByTool = vmGroupsByTool
+                appState.devVMScanDone = Date()
                 let detected = VMContainerPresentation.detectedToolCount(for: vmGroupsByTool)
                 if detected > 0 {
                     GlobalConsoleManager.shared.appendOutput("✓ Scanned VM and container runtimes (\(detected) tool\(detected == 1 ? "" : "s") detected)\n", source: CurrentPage.development.title)
@@ -461,8 +463,14 @@ struct EnvironmentCleanerView: View {
             if appState.selectedEnvironment == nil {
                 appState.selectedEnvironment = PathEnv(name: "All", paths: [])
             }
-            devEngine.analyzeIfNeeded()
-            refreshVMScan()
+            if !devEngine.hasCompletedOnce {
+                devEngine.analyzeIfNeeded()
+            }
+            if appState.devVMScanDone == nil {
+                refreshVMScan()
+            } else if !vmScanActive {
+                vmGroupsByTool = appState.devVMGroupsByTool
+            }
             // Upgrade installing the toggle must look exactly like before:
             // until the user flips anything, the persisted direction yields
             // to the key's defaultDirection. Once touched, the user's choice

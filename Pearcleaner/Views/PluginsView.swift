@@ -268,10 +268,13 @@ struct PluginsView: View {
         .padding(.horizontal, 20)
         .onAppear {
             // Start loading plugins immediately but non-blocking
-            if allPlugins.isEmpty {
+            if appState.pluginLastRefresh == nil {
                 Task {
                     await refreshPluginsAsync()
                 }
+            } else if !isLoading {
+                allPlugins = appState.pluginItems
+                lastRefreshDate = appState.pluginLastRefresh
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("PluginsViewShouldRefresh"))) { _ in
@@ -399,6 +402,8 @@ struct PluginsView: View {
 
         await MainActor.run {
             self.lastRefreshDate = Date()
+            appState.pluginItems = self.allPlugins
+            appState.pluginLastRefresh = self.lastRefreshDate
             self.isLoading = false
             GlobalConsoleManager.shared.appendOutput("✓ Loaded \(allPlugins.count) plugins\n", source: CurrentPage.plugins.title)
         }
@@ -552,6 +557,7 @@ struct PluginsView: View {
                 allPlugins.removeAll { $0.id == plugin.id }
                 selectedPlugins.remove(plugin.id)
                 selectedPluginPaths.removeAll { $0 == plugin.path }
+                appState.pluginItems = allPlugins
             } else {
                 showCustomAlert(
                     title: "Deletion Failed",
@@ -596,6 +602,7 @@ struct PluginsView: View {
                     allPlugins.removeAll { deletedIds.contains($0.id) }
                     selectedPlugins.removeAll()
                     selectedPluginPaths.removeAll()
+                    appState.pluginItems = allPlugins
                 } else {
                     showCustomAlert(
                         title: "Deletion Failed",
