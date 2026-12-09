@@ -69,12 +69,14 @@ final class SortingControlsInteractionTests: XCTestCase {
 
         try harness.runFrontmostMenuPick(menuLabel: "Type", itemLabel: "Status")
         XCTAssertTrue(try harness.waitForElement(containing: "Status", timeout: 3.0))
-        XCTAssertTrue(try harness.elementExists(containing: "Descending"))
+        // The reset overrides the flipped direction: a new key starts at
+        // its defaultDirection (ascending), not the previous choice.
+        XCTAssertTrue(try harness.elementExists(containing: "Ascending"))
 
         // Flip away from the default, then change key: the reset must snap
         // back to the new key's defaultDirection (ascending) like Plugins.
-        XCTAssertTrue(try harness.press(containing: "Descending"))
-        XCTAssertTrue(try harness.elementExists(containing: "Ascending"))
+        XCTAssertTrue(try harness.press(containing: "Ascending"))
+        XCTAssertTrue(try harness.elementExists(containing: "Descending"))
         try harness.runFrontmostMenuPick(menuLabel: "Status", itemLabel: "Type")
         XCTAssertTrue(try harness.waitForElement(containing: "Type", timeout: 3.0))
         XCTAssertTrue(try harness.elementExists(containing: "Ascending"))
