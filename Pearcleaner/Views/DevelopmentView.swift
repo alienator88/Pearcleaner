@@ -30,6 +30,7 @@ struct EnvironmentCleanerView: View {
     @AppStorage("settings.development.sortDirectionTouched") private var directionTouched = false
     @State private var vmGroupsByTool: [String: [VMContainerGroup]] = [:]
     @State private var vmScanActive = false
+    @State private var vmScanNeedsRefresh = false
 
     // MARK: - Data from the engine
 
@@ -142,7 +143,11 @@ struct EnvironmentCleanerView: View {
     }
 
     private func refreshVMScan() {
-        guard !vmScanActive else { return }
+        guard !vmScanActive else {
+            vmScanNeedsRefresh = true
+            return
+        }
+        vmScanNeedsRefresh = false
         vmScanActive = true
         VMContainerScanner.scanStreaming(
             onResult: { tool, groups in
@@ -155,6 +160,9 @@ struct EnvironmentCleanerView: View {
                 let detected = VMContainerPresentation.detectedToolCount(for: vmGroupsByTool)
                 if detected > 0 {
                     GlobalConsoleManager.shared.appendOutput("✓ Scanned VM and container runtimes (\(detected) tool\(detected == 1 ? "" : "s") detected)\n", source: CurrentPage.development.title)
+                }
+                if vmScanNeedsRefresh {
+                    refreshVMScan()
                 }
             }
         )

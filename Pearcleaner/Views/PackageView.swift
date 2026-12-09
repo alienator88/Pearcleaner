@@ -243,6 +243,7 @@ struct PackageView: View {
                 refreshPackages()
             } else if !isLoading {
                 packages = appState.packageItems
+                packageIds = packages.map(\.packageId)
                 lastRefreshDate = appState.packageLastRefresh
             }
         }

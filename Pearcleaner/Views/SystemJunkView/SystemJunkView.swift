@@ -14,7 +14,7 @@ struct SystemJunkView: View {
     @AppStorage("settings.general.confirmAlert") private var confirmAlert: Bool = false
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
-    @AppStorage("settings.general.selectedSort") private var selectedSort: SortOptionList = .name
+    @AppStorage("settings.general.selectedSortSystemJunk") private var selectedSort: SortOptionList = .name
     @AppStorage("settings.general.sortDirectionSystemJunk") private var sortDirection: SortDirection = .ascending
     @State private var junkItems: [PruneableItem] = []
     @State private var selectedItems: Set<String> = []
@@ -38,15 +38,16 @@ struct SystemJunkView: View {
         case .size:
             return sortDirection.sorted(items) { $0.size < $1.size }
         case .age:
-            return sortDirection.sorted(items) { left, right in
-                switch (junkItemAge(left), junkItemAge(right)) {
+            let itemsWithAge = items.map { (item: $0, age: junkItemAge($0)) }
+            return itemsWithAge.sorted { left, right in
+                switch (left.age, right.age) {
                 case let (leftDate?, rightDate?):
-                    return leftDate < rightDate
+                    return sortDirection.applied(to: leftDate < rightDate)
                 case (_?, nil): return true
                 case (nil, _?): return false
                 default: return false
                 }
-            }
+            }.map(\.item)
         default:
             return sortDirection.sorted(items) { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         }
