@@ -398,6 +398,7 @@ struct SearchInstallSection: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .onAppear {
+            guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
             Task {
                 // Start loading installed packages immediately
                 let loadInstalledTask = Task {
