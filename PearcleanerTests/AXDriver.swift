@@ -392,7 +392,9 @@ case "menu":
     picker.start()
     let r = AXUIElementPerformAction(menu, "AXShowMenu" as CFString)
     Thread.sleep(forTimeInterval: 1.0)
-    print(r == .success ? "OK" : "FAIL")
+    // Raw code rides along so a CI skip log says why (cannotComplete vs
+    // actionUnsupported vs failure) instead of a bare FAIL.
+    print(r == .success ? "OK" : "FAIL \(r.rawValue)")
     exit(r == .success ? 0 : 1)
 
 case "trust":
