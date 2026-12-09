@@ -372,8 +372,6 @@ struct SpaceLensView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                header
-                Divider()
                 if case .waitingForPermissions(let path) = viewModel.phase {
                     waitingForPermissions(path: path)
                 } else if viewModel.rootNode != nil || viewModel.isScanning {
@@ -464,94 +462,95 @@ struct SpaceLensView: View {
         } message: {
             Text(viewModel.trashError ?? String(localized: "Finder could not move the item."))
         }
-    }
+        .toolbarBackground(.hidden, for: .windowToolbar)
+        .toolbar {
+            TahoeToolbarItem(placement: .navigation) {
+                HStack(spacing: 12) {
+                    Image(systemName: "chart.pie.fill")
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
+                        .imageScale(.large)
+                    (Text(String(localized: "Space Lens"))
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
+                     + Text(viewModel.rootNode.map { "  \(formatBytes($0.size))" } ?? "")
+                        .font(.system(size: 12))
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                     + Text(viewModel.rootNode.map { "  \($0.url.path == "/" ? String(localized: "Full Disk") : $0.url.path)" } ?? "")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText))
+                        .lineLimit(1)
+                }
+            }
 
-    // MARK: Header
+            ToolbarItem { Spacer() }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "chart.pie.fill")
-                .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
-                .imageScale(.large)
-            (Text(String(localized: "Space Lens"))
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
-             + Text(viewModel.rootNode.map { "  \(formatBytes($0.size))" } ?? "")
-                .font(.system(size: 12))
-                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-             + Text(viewModel.rootNode.map { "  \($0.url.path == "/" ? String(localized: "Full Disk") : $0.url.path)" } ?? "")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText))
-                .lineLimit(1)
-
-            Spacer()
-
-            Menu {
-                ForEach(2...6, id: \.self) { level in
-                    Button {
-                        if level != levels {
-                            pendingLevels = level
-                        }
-                    } label: {
-                        if level == levels {
-                            Label("\(level)", systemImage: "checkmark")
-                        } else {
-                            Text("\(level)")
+            TahoeToolbarItem(isGroup: true) {
+                Menu {
+                    ForEach(2...6, id: \.self) { level in
+                        Button {
+                            if level != levels {
+                                pendingLevels = level
+                            }
+                        } label: {
+                            if level == levels {
+                                Label("\(level)", systemImage: "checkmark")
+                            } else {
+                                Text("\(level)")
+                            }
                         }
                     }
-                }
-            } label: {
-                Label(String(localized: "Levels: \(levels)"), systemImage: "stack")
-            }
-            .labelStyle(.titleAndIcon)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .frame(width: 100)
-            .help(String(localized: "How many folder levels deep Space Lens measures. Changing it asks to rescan."))
-
-            queueIndicator
-
-            Picker(String(localized: "Mode"), selection: Binding(
-                get: { displayMode },
-                set: { displayModeRaw = $0.rawValue }
-            )) {
-                ForEach(SpaceLensDisplayMode.allCases, id: \.self) { mode in
-                    Text(mode == .treemap ? String(localized: "Treemap") : String(localized: "Sunburst"))
-                        .tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 190)
-
-            Button {
-                pickFolder()
-            } label: {
-                Label(String(localized: "Choose Folder"), systemImage: "folder.badge.plus")
-            }
-            .help(String(localized: "Pick a folder and scan its disk usage"))
-
-            Button {
-                startFullDiskScan()
-            } label: {
-                Label(String(localized: "Full Disk"), systemImage: "internaldrive")
-            }
-            .help(String(localized: "Scan the entire startup disk"))
-
-            if viewModel.scanningPath != nil {
-                Button {
-                    viewModel.cancelAllScans()
                 } label: {
-                    Label(String(localized: "Stop"), systemImage: "stop.fill")
+                    Label(String(localized: "Levels: \(levels)"), systemImage: "stack")
                 }
-                .help(String(localized: "Stop the running scan and keep partial results"))
-            }
+                .labelStyle(.titleAndIcon)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .frame(width: 100)
+                .help(String(localized: "How many folder levels deep Space Lens measures. Changing it asks to rescan."))
 
-            if viewModel.hasAccessErrors, case .complete = viewModel.phase {
-                rescanWithPrivilegeButton
+                queueIndicator
+
+                Picker(String(localized: "Mode"), selection: Binding(
+                    get: { displayMode },
+                    set: { displayModeRaw = $0.rawValue }
+                )) {
+                    ForEach(SpaceLensDisplayMode.allCases, id: \.self) { mode in
+                        Text(mode == .treemap ? String(localized: "Treemap") : String(localized: "Sunburst"))
+                            .tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 190)
+
+                Button {
+                    pickFolder()
+                } label: {
+                    Label(String(localized: "Choose Folder"), systemImage: "folder.badge.plus")
+                }
+                .help(String(localized: "Pick a folder and scan its disk usage"))
+
+                Button {
+                    startFullDiskScan()
+                } label: {
+                    Label(String(localized: "Full Disk"), systemImage: "internaldrive")
+                }
+                .help(String(localized: "Scan the entire startup disk"))
+
+                if viewModel.scanningPath != nil {
+                    Button {
+                        viewModel.cancelAllScans()
+                    } label: {
+                        Label(String(localized: "Stop"), systemImage: "stop.fill")
+                    }
+                    .help(String(localized: "Stop the running scan and keep partial results"))
+                }
+
+                if viewModel.hasAccessErrors, case .complete = viewModel.phase {
+                    rescanWithPrivilegeButton
+                }
             }
         }
-        .padding()
     }
 
     // MARK: Scan queue
