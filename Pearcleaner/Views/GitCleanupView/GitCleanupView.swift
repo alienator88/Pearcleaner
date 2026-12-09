@@ -36,8 +36,6 @@ struct GitCleanupView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
             if engine.repos.isEmpty && !engine.isScanning {
                 emptyState
             } else {
@@ -73,64 +71,81 @@ struct GitCleanupView: View {
                 Task { await engine.scan(folder: URL(fileURLWithPath: lastFolder), depth: depth) }
             }
         }
-    }
-
-    // MARK: - Header
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            Text(String(localized: "Git Cleanup"))
-                .font(.title2)
-                .fontWeight(.bold)
-                .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
-            if engine.isScanning {
-                ProgressView()
-                    .controlSize(.small)
-                if let progress = engine.scanProgress {
-                    Text(progress)
-                        .font(.callout)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                        .lineLimit(1)
-                }
-            }
-            Spacer()
-            if !engine.repos.isEmpty {
-                selectButtons
-                collapseAllButton
-                filterMenu
-                sortMenu
-            }
-            if !engine.repos.isEmpty {
-                Toggle(String(localized: "Allow deleting unmerged branches"), isOn: $allowUnmergedDelete)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .disabled(engine.isOperating)
-                    .help(String(localized: "Unlocks branches not merged into the default branch. Their commits are lost permanently when deleted."))
-            }
-            if engine.repos.isEmpty && !engine.isScanning {
-                Picker(String(localized: "Scan depth"), selection: $depth) {
-                    ForEach(1...6, id: \.self) { level in
-                        Text(String(localized: "Depth \(String(level))")).tag(level)
+        .toolbarBackground(.hidden, for: .windowToolbar)
+        .toolbar {
+            TahoeToolbarItem(placement: .navigation) {
+                VStack(alignment: .leading) {
+                    Text(String(localized: "Git Cleanup"))
+                        .font(.title2)
+                        .fontWeight(.bold)
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
+                    if engine.isScanning {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                            if let progress = engine.scanProgress {
+                                Text(progress)
+                                    .font(.callout)
+                                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                                    .lineLimit(1)
+                            }
+                        }
                     }
                 }
-                .frame(width: 130)
-                Button {
-                    scanFolder()
-                } label: {
-                    Label(String(localized: "Scan"), systemImage: "magnifyingglass")
+            }
+
+            ToolbarItem { Spacer() }
+
+            TahoeToolbarItem(isGroup: true) {
+                if !engine.repos.isEmpty {
+                    selectButtons
+                    collapseAllButton
+                    filterMenu
+                    sortMenu
                 }
-                .buttonStyle(SimpleButtonStyle(icon: "magnifyingglass", label: String(localized: "Scan"), help: String(localized: "Scan the chosen folder for git repositories")))
-            } else {
-                Button {
-                    scanFolder()
-                } label: {
-                    Label(String(localized: "Rescan"), systemImage: "arrow.clockwise")
+                if !engine.repos.isEmpty {
+                    Toggle(String(localized: "Allow deleting unmerged branches"), isOn: $allowUnmergedDelete)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(engine.isOperating)
+                        .help(String(localized: "Unlocks branches not merged into the default branch. Their commits are lost permanently when deleted."))
                 }
-                .buttonStyle(SimpleButtonStyle(icon: "arrow.clockwise", label: String(localized: "Rescan"), help: String(localized: "Rescan the folder")))
+                Menu {
+                    ForEach(1...6, id: \.self) { level in
+                        Button {
+                            depth = level
+                        } label: {
+                            if level == depth {
+                                Label(String(localized: "Depth \(String(level))"), systemImage: "checkmark")
+                            } else {
+                                Text(String(localized: "Depth \(String(level))"))
+                            }
+                        }
+                    }
+                } label: {
+                    Label(String(localized: "Depth \(String(depth))"), systemImage: "stack")
+                }
+                .labelStyle(.titleAndIcon)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(String(localized: "How many folder levels deep the next scan looks for git repositories"))
+                if engine.repos.isEmpty && !engine.isScanning {
+                    Button {
+                        scanFolder()
+                    } label: {
+                        Label(String(localized: "Scan"), systemImage: "magnifyingglass")
+                    }
+                    .buttonStyle(SimpleButtonStyle(icon: "magnifyingglass", label: String(localized: "Scan"), help: String(localized: "Scan the chosen folder for git repositories")))
+                } else {
+                    Button {
+                        scanFolder()
+                    } label: {
+                        Label(String(localized: "Rescan"), systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(SimpleButtonStyle(icon: "arrow.clockwise", label: String(localized: "Rescan"), help: String(localized: "Rescan the folder")))
+                }
             }
         }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 10)
     }
 
     // One button, two states: the label and icon always show the action it

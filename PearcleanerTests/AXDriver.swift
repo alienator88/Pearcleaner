@@ -390,9 +390,17 @@ case "menu":
         }
     }
     picker.start()
-    let r = AXUIElementPerformAction(menu, "AXShowMenu" as CFString)
+    var r = AXUIElementPerformAction(menu, "AXShowMenu" as CFString)
+    if r != .success {
+        // macOS 26 SwiftUI menus surface as AXPopUpButton, which rejects
+        // AXShowMenu (kAXErrorActionUnsupported). Pressing opens the same
+        // menu, and this route only runs while the host is frontmost.
+        r = AXUIElementPerformAction(menu, kAXPressAction as CFString)
+    }
     Thread.sleep(forTimeInterval: 1.0)
-    print(r == .success ? "OK" : "FAIL")
+    // Raw code rides along so a CI skip log says why (cannotComplete vs
+    // actionUnsupported vs failure) instead of a bare FAIL.
+    print(r == .success ? "OK" : "FAIL \(r.rawValue)")
     exit(r == .success ? 0 : 1)
 
 case "trust":
