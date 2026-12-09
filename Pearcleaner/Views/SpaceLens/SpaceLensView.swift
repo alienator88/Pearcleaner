@@ -526,16 +526,23 @@ struct SpaceLensView: View {
             } label: {
                 Label(String(localized: "Choose Folder"), systemImage: "folder.badge.plus")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
+            .help(String(localized: "Pick a folder and scan its disk usage"))
 
             Button {
                 startFullDiskScan()
             } label: {
                 Label(String(localized: "Full Disk"), systemImage: "internaldrive")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
+            .help(String(localized: "Scan the entire startup disk"))
+
+            if viewModel.scanningPath != nil {
+                Button {
+                    viewModel.cancelAllScans()
+                } label: {
+                    Label(String(localized: "Stop"), systemImage: "stop.fill")
+                }
+                .help(String(localized: "Stop the running scan and keep partial results"))
+            }
 
             if viewModel.hasAccessErrors, case .complete = viewModel.phase {
                 rescanWithPrivilegeButton
@@ -762,10 +769,9 @@ struct SpaceLensView: View {
                                          withPrivilege: viewModel.lastTargetUsedPrivilege, maxDepth: levels)
                 }
             } label: {
-                Text(String(localized: "Resume"))
+                Label(String(localized: "Rescan"), systemImage: "arrow.clockwise")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
+            .help(String(localized: "Scan the last target again from scratch"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)

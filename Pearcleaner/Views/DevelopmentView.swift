@@ -562,6 +562,22 @@ struct EnvironmentCleanerView: View {
                 .labelStyle(.titleAndIcon)
                 .menuIndicator(.hidden)
 
+                Menu {
+                    ForEach(DevSortOption.allCases, id: \.self) { option in
+                        Button {
+                            devSortOption = option
+                        } label: {
+                            Label(option.title, systemImage: option.systemImage)
+                        }
+                    }
+                } label: {
+                    Label(devSortOption.title, systemImage: devSortOption.systemImage)
+                }
+                .labelStyle(.titleAndIcon)
+                .menuIndicator(.hidden)
+
+                SortDirectionToggle(direction: $devSortDirection)
+
                 Button {
                     refreshPaths(force: true)
                     refreshVMScan()
@@ -1186,6 +1202,7 @@ struct PipPackageCleanerView: View {
                                 .font(.caption)
                         }
                         .labelStyle(.titleAndIcon)
+                        .menuIndicator(.hidden)
                         .buttonStyle(.plain)
                         .help("Sort by \(sortOption.rawValue)")
 

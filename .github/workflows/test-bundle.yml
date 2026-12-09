@@ -119,12 +119,10 @@ jobs:
           set -e
 
       - name: Run frontmost sorting interaction tests
-        env:
-          PEARCLEANER_TESTS_ALLOW_FRONTMOST: "1"
         run: |
           xcodebuild test \
             -project Pearcleaner.xcodeproj \
-            -scheme "Pearcleaner Debug" \
+            -scheme "Pearcleaner Frontmost Sorting" \
             -destination "platform=macOS" \
             -only-testing:PearcleanerTests/SortingControlsInteractionTests \
             -parallel-testing-enabled NO \

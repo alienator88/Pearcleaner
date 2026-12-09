@@ -81,6 +81,13 @@ struct DaemonView: View {
             case .status: "circle.lefthalf.filled"
             }
         }
+
+        /// Direction each key showed before the toggle existed.
+        var defaultDirection: SortDirection {
+            switch self {
+            case .name, .type, .status: .ascending
+            }
+        }
     }
     
     private var filteredItems: [LaunchItem] {
@@ -372,6 +379,9 @@ struct DaemonView: View {
                 .menuIndicator(.hidden)
 
                 SortDirectionToggle(direction: $sortDirection)
+                    .onChange(of: selectedSort) { newSort in
+                        sortDirection = newSort.defaultDirection
+                    }
 
                 Button {
                     refreshLaunchItems()
