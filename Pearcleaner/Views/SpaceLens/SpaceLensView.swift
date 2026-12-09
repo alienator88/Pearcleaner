@@ -501,10 +501,13 @@ struct SpaceLensView: View {
                     }
                 }
             } label: {
-                Text(String(localized: "Levels: \(levels)"))
+                Label(String(localized: "Levels: \(levels)"), systemImage: "stack")
             }
+            .labelStyle(.titleAndIcon)
+            .menuIndicator(.hidden)
             .fixedSize()
             .frame(width: 100)
+            .help(String(localized: "How many folder levels deep Space Lens measures. Changing it asks to rescan."))
 
             queueIndicator
 

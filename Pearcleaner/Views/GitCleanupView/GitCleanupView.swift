@@ -107,13 +107,26 @@ struct GitCleanupView: View {
                     .disabled(engine.isOperating)
                     .help(String(localized: "Unlocks branches not merged into the default branch. Their commits are lost permanently when deleted."))
             }
-            if engine.repos.isEmpty && !engine.isScanning {
-                Picker(String(localized: "Scan depth"), selection: $depth) {
-                    ForEach(1...6, id: \.self) { level in
-                        Text(String(localized: "Depth \(String(level))")).tag(level)
+            Menu {
+                ForEach(1...6, id: \.self) { level in
+                    Button {
+                        depth = level
+                    } label: {
+                        if level == depth {
+                            Label(String(localized: "Depth \(String(level))"), systemImage: "checkmark")
+                        } else {
+                            Text(String(localized: "Depth \(String(level))"))
+                        }
                     }
                 }
-                .frame(width: 130)
+            } label: {
+                Label(String(localized: "Depth \(String(depth))"), systemImage: "stack")
+            }
+            .labelStyle(.titleAndIcon)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(String(localized: "How many folder levels deep the next scan looks for git repositories"))
+            if engine.repos.isEmpty && !engine.isScanning {
                 Button {
                     scanFolder()
                 } label: {
