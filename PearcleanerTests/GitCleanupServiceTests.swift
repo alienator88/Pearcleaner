@@ -238,6 +238,22 @@ final class GitCleanupServiceTests {
         #expect(!FileManager.default.fileExists(atPath: wt.path))
     }
 
+    @Test func loadWorktreesSurvivesStatusOutputBeyondPipeBuffer() async throws {
+        // Regression: git status --porcelain output used to be read only
+        // after the child exited. A worktree dirty enough to write more than
+        // the pipe buffer (~64KiB) blocked git on write forever and the
+        // whole scan hung on loading that one repo. Each porcelain line for
+        // an untracked file is at least 43 bytes ("?? " + a temp-dir path),
+        // so 2000 files comfortably exceed the buffer.
+        let repo = try makeFixtureRepo()
+        for i in 0..<2000 {
+            try repo.appendingPathComponent("untracked-\(i).txt").writeToURLHelper("junk\n")
+        }
+        let entries = try await service.loadWorktrees(repo: repoInfo(repo))
+        let main = entries.first { $0.isMainWorktree }!
+        #expect(main.dirtyFileCount == 2000)
+    }
+
     @Test func parallelRemoveWorktreesAcrossReposSucceeds() async throws {
         // two repos, two linked worktrees each: all four removals run concurrently
         let first = try makeFixtureRepo(name: "repo-par-a")
@@ -916,6 +932,28 @@ final class GitCleanupServiceTests {
         await #expect(throws: Error.self) {
             try await service.removeRepository(bogus, worktrees: [])
         }
+    }
+
+    // MARK: - run-failure pipe close
+
+    @Test func loadWorktreesOnDeletedRepoFailsPromptly() async throws {
+        // Regression: Process.run() throws for a missing currentDirectoryURL,
+        // and before the fix the two pipe drain tasks waited for an EOF that
+        // never arrived (no child ever opened the write ends), so loadWorktrees
+        // hung forever. The catch block now closes both write ends and the
+        // call must throw promptly.
+        let repo = try makeFixtureRepo(name: "repo-run-fail")
+        let repos = try await service.scanBaseFolder(tempDir, depth: 1)
+        #expect(repos.contains { $0.path == resolved(repo) })
+        try FileManager.default.removeItem(at: repo)
+
+        let info = repoInfo(repo)
+        let start = Date()
+        await #expect(throws: (any Error).self) {
+            try await service.loadWorktrees(repo: info)
+        }
+        let elapsed = Date().timeIntervalSince(start)
+        #expect(elapsed < 10, "run-failure path must not hang on pipe EOF, took \(elapsed)s")
     }
 
     // MARK: - off-default end to end

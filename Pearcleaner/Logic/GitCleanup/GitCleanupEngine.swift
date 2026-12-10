@@ -22,13 +22,29 @@ final class GitCleanupEngine: ObservableObject {
     @Published private(set) var operationProgress: String? = nil
 
     private let service: GitCleanupServicing
+    private var scanTask: Task<Void, Never>?
 
     init(service: GitCleanupServicing = GitCleanupService()) {
         self.service = service
     }
 
+    /// Cancels any scan already in flight. A second scan would otherwise
+    /// interleave with the first and both would publish into the same
+    /// published state; the loser's completion would then blank the fresh
+    /// results (repos = [] runs before the first await).
+    func startScan(folder: URL, depth: Int) {
+        scanTask?.cancel()
+        scanTask = Task { await scan(folder: folder, depth: depth) }
+    }
+
     func scan(folder: URL, depth: Int) async {
         isScanning = true
+        // defer so cancellation or an unexpected throw cannot strand the
+        // view in a permanent loading state; a cancelled scan skips the
+        // reset because its replacement owns the flag now
+        defer {
+            if !Task.isCancelled { isScanning = false }
+        }
         repos = []
         worktrees = [:]
         branches = [:]
@@ -36,12 +52,15 @@ final class GitCleanupEngine: ObservableObject {
         scanProgress = String(localized: "Scanning \(String(folder.lastPathComponent))…")
         do {
             let found = try await service.scanBaseFolder(folder, depth: depth)
+            // a newer scan took over while this one walked the folder tree
+            guard !Task.isCancelled else { return }
             repos = found
             lastScanFolder = folder
             var wt: [String: [WorktreeEntry]] = [:]
             var br: [String: [BranchEntry]] = [:]
             var pendingPublishes = 0
             for (index, repo) in found.enumerated() {
+                guard !Task.isCancelled else { return }
                 scanProgress = String(localized: "Scanning \(String(folder.lastPathComponent))… found \(String(found.count)) repositories, loading \(String(repo.name)) (\(String(index + 1)) of \(String(found.count)))")
                 if let entries = try? await service.loadWorktrees(repo: repo) {
                     wt[repo.id] = entries
@@ -55,6 +74,9 @@ final class GitCleanupEngine: ObservableObject {
                 // a scan; batching keeps rows appearing progressively at a
                 // fraction of the layout cost
                 if pendingPublishes >= 8 || index == found.count - 1 {
+                    // a superseded scan must not clobber the replacement's
+                    // freshly reset state with its own walk results
+                    guard !Task.isCancelled else { return }
                     worktrees = wt
                     branches = br
                     pendingPublishes = 0
@@ -62,10 +84,12 @@ final class GitCleanupEngine: ObservableObject {
             }
             scanProgress = nil
         } catch {
+            // a superseded scan must not surface its own error or blank the
+            // replacement's progress; the replacement owns the UI now
+            guard !Task.isCancelled else { return }
             scanProgress = nil
             lastScanError = error.localizedDescription
         }
-        isScanning = false
     }
 
     func clearError() {

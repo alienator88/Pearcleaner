@@ -66,6 +66,12 @@ final class GitCleanupService: GitCleanupServicing {
         let errPipe = Pipe()
         process.standardOutput = outPipe
         process.standardError = errPipe
+        // Drain both pipes while the process runs. A child that writes more
+        // than the pipe buffer (~64KiB) blocks on write until a reader drains
+        // it, so a read that starts only after exit never sees that child
+        // exit and the scan hangs for good.
+        async let outData = readToEnd(outPipe)
+        async let errData = readToEnd(errPipe)
         // terminationHandler is registered before run() so the exit signal
         // can never be missed even if the child exits immediately
         let exitStatus: Int32 = try await withCheckedThrowingContinuation { continuation in
@@ -78,26 +84,56 @@ final class GitCleanupService: GitCleanupServicing {
                 try process.run()
             } catch {
                 if state.claim() {
+                    // no child exists, so the pipes never see EOF on their
+                    // own; closing the write ends releases the drain tasks
+                    outPipe.fileHandleForWriting.closeFile()
+                    errPipe.fileHandleForWriting.closeFile()
                     continuation.resume(throwing: error)
                 }
             }
         }
-        // Read both pipes concurrently: a full stderr pipe would block the
-        // child if stdout were drained first
-        let outData: Data, errData: Data
-        async let outAsync = readToEnd(outPipe)
-        async let errAsync = readToEnd(errPipe)
-        outData = try await outAsync
-        errData = try await errAsync
+        let outResult: Data = await outData
+        let errResult: Data = await errData
         guard exitStatus == 0 else {
-            let err = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let err = String(data: errResult, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             throw GitCleanupError.gitFailed(err.isEmpty ? "exit \(exitStatus)" : err)
         }
-        return String(data: outData, encoding: .utf8) ?? ""
+        return String(data: outResult, encoding: .utf8) ?? ""
     }
 
-    private func readToEnd(_ pipe: Pipe) -> Data {
-        pipe.fileHandleForReading.readDataToEndOfFile()
+    private func readToEnd(_ pipe: Pipe) async -> Data {
+        // The readability handler runs on the pipe's dispatch queue while the
+        // continuation resumes elsewhere, so a captured accumulator var is a
+        // data race to the compiler even though the callbacks are ordered;
+        // the locked buffer makes the ordering explicit and Swift 6 clean.
+        final class Buffer: @unchecked Sendable {
+            private let lock = NSLock()
+            private var data = Data()
+            func append(_ chunk: Data) {
+                lock.lock()
+                data.append(chunk)
+                lock.unlock()
+            }
+            func take() -> Data {
+                lock.lock()
+                defer { lock.unlock() }
+                return data
+            }
+        }
+        let buffer = Buffer()
+        return await withCheckedContinuation { continuation in
+            pipe.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    // EOF: the writer end closed. Clear the handler first so
+                    // no further callback can race the resumed continuation.
+                    handle.readabilityHandler = nil
+                    continuation.resume(returning: buffer.take())
+                } else {
+                    buffer.append(chunk)
+                }
+            }
+        }
     }
 
     private final class ExitState: @unchecked Sendable {
@@ -125,12 +161,12 @@ final class GitCleanupService: GitCleanupServicing {
 
         // The selected folder itself is a repo candidate: picking a repo
         // directory directly must find that repo, not only its children.
-        func addRepoIfPresent(_ dir: URL) {
+        func addRepoIfPresent(_ dir: URL) async {
             let gitPath = dir.appendingPathComponent(".git")
             var gitIsDir = false
             if let val = try? gitPath.resourceValues(forKeys: [.isDirectoryKey]) { gitIsDir = val.isDirectory ?? false }
             if gitIsDir {
-                if let repo = describeRepo(at: dir), !seen.contains(repo.id) {
+                if let repo = await describeRepo(at: dir), !seen.contains(repo.id) {
                     seen.insert(repo.id)
                     repos.append(repo)
                 }
@@ -139,19 +175,19 @@ final class GitCleanupService: GitCleanupServicing {
             // a .git file marks a linked worktree; resolve its owning repo
             // so selecting the worktree folder directly still finds the repo
             guard fm.fileExists(atPath: gitPath.path),
-                  let out = try? runGitSync(["rev-parse", "--git-common-dir"], cwd: dir) else { return }
+                  let out = try? await runGit(["rev-parse", "--git-common-dir"], cwd: dir) else { return }
             let commonDir = out.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !commonDir.isEmpty else { return }
             let commonURL = commonDir.hasPrefix("/")
                 ? URL(fileURLWithPath: commonDir)
                 : dir.appendingPathComponent(commonDir).standardizedFileURL
             let root = commonURL.deletingLastPathComponent()
-            guard let repo = describeRepo(at: root), !seen.contains(repo.id) else { return }
+            guard let repo = await describeRepo(at: root), !seen.contains(repo.id) else { return }
             seen.insert(repo.id)
             repos.append(repo)
         }
 
-        func walk(_ dir: URL, level: Int) {
+        func walk(_ dir: URL, level: Int) async {
             guard level <= depth else { return }
             var children: [URL] = []
             if let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
@@ -170,7 +206,7 @@ final class GitCleanupService: GitCleanupServicing {
                 if let val = try? gitPath.resourceValues(forKeys: [.isDirectoryKey]) { gitIsDir = val.isDirectory ?? false }
                 let gitIsFile = fm.fileExists(atPath: gitPath.path) && !gitIsDir
                 if gitIsDir {
-                    if let repo = self.describeRepo(at: child), !seen.contains(repo.id) {
+                    if let repo = await self.describeRepo(at: child), !seen.contains(repo.id) {
                         seen.insert(repo.id)
                         repos.append(repo)
                     }
@@ -184,22 +220,22 @@ final class GitCleanupService: GitCleanupServicing {
                     // folder as a worktree row, so it must not become a group
                     continue
                 }
-                walk(child, level: level + 1)
+                await walk(child, level: level + 1)
             }
         }
-        addRepoIfPresent(url)
-        walk(url, level: 0)
+        await addRepoIfPresent(url)
+        await walk(url, level: 0)
         return repos.sorted { $0.path < $1.path }
     }
 
-    private func describeRepo(at dir: URL) -> GitRepoInfo? {
+    private func describeRepo(at dir: URL) async -> GitRepoInfo? {
         var isBare = false
-        if let out = try? runGitSync(["rev-parse", "--is-bare-repository"], cwd: dir) {
+        if let out = try? await runGit(["rev-parse", "--is-bare-repository"], cwd: dir) {
             isBare = out.trimmingCharacters(in: .whitespacesAndNewlines) == "true"
         }
         // HEAD would report the checked-out branch, not the trunk, hiding
         // the return-to-default action exactly when it is needed
-        let defaultBranch = defaultBranchName(repoID: dir.path)
+        let defaultBranch = await defaultBranchName(repoID: dir.path)
         // git resolves /var to /private/var etc, so normalize the repo root
         // the same way git reports worktree paths
         let path = dir.standardizedFileURL.resolvingSymlinksInPath().path
@@ -211,23 +247,6 @@ final class GitCleanupService: GitCleanupServicing {
             defaultBranch: defaultBranch,
             isBare: isBare
         )
-    }
-
-    // Synchronous variant used only during the recursive directory walk, which
-    // is itself a synchronous helper executed off the main actor.
-    private func runGitSync(_ arguments: [String], cwd: URL) throws -> String {
-        let sem = DispatchSemaphore(value: 0)
-        var result: Result<String, Error> = .failure(GitCleanupError.gitFailed("internal"))
-        Task {
-            do { result = .success(try await self.runGit(arguments, cwd: cwd)) }
-            catch { result = .failure(error) }
-            sem.signal()
-        }
-        sem.wait()
-        switch result {
-        case .success(let out): return out
-        case .failure(let err): throw err
-        }
     }
 
     // MARK: - Worktrees
@@ -266,7 +285,10 @@ final class GitCleanupService: GitCleanupServicing {
             let mainFlag = index == 0
             let stale = !FileManager.default.fileExists(atPath: wtPath)
             let size = stale || bare ? 0 : directorySize(URL(fileURLWithPath: wtPath))
-            let dirty = stale || bare ? 0 : dirtyFileCount(URL(fileURLWithPath: wtPath))
+            var dirty = 0
+            if !stale && !bare {
+                dirty = await dirtyFileCount(URL(fileURLWithPath: wtPath))
+            }
             let (date, author, subject, committer, email) = await lastCommit(cwd: URL(fileURLWithPath: wtPath), sha: head)
             var commitCount = 0
             if !stale && !bare {
@@ -330,8 +352,8 @@ final class GitCleanupService: GitCleanupServicing {
         return false
     }
 
-    private func dirtyFileCount(_ dir: URL) -> Int {
-        guard let out = try? runGitSync(["status", "--porcelain"], cwd: dir) else { return 0 }
+    private func dirtyFileCount(_ dir: URL) async -> Int {
+        guard let out = try? await runGit(["status", "--porcelain"], cwd: dir) else { return 0 }
         return out.split(separator: "\n").filter { !$0.isEmpty }.count
     }
 
@@ -470,7 +492,7 @@ final class GitCleanupService: GitCleanupServicing {
     func switchMainCheckout(_ entry: WorktreeEntry) async throws {
         guard entry.isMainWorktree else { throw GitCleanupError.mainWorktreeProtected }
         guard entry.dirtyFileCount == 0 else { throw GitCleanupError.dirtyWorktree(entry.path) }
-        guard let defaultBranch = defaultBranchName(repoID: entry.repoID) else {
+        guard let defaultBranch = await defaultBranchName(repoID: entry.repoID) else {
             throw GitCleanupError.gitFailed("no default branch found")
         }
         guard entry.branch != defaultBranch else {
@@ -529,7 +551,7 @@ final class GitCleanupService: GitCleanupServicing {
         }
     }
 
-    private func defaultBranchName(repoID: String) -> String? {
+    private func defaultBranchName(repoID: String) async -> String? {
         let cwd = URL(fileURLWithPath: repoID)
         // HEAD follows the current checkout, so it is only the last resort;
         // prefer the configured remote HEAD, then conventional main/master
@@ -539,15 +561,15 @@ final class GitCleanupService: GitCleanupServicing {
             "refs/heads/master",
         ]
         for ref in candidates {
-            if let out = try? runGitSync(["symbolic-ref", "--short", ref], cwd: cwd) {
+            if let out = try? await runGit(["symbolic-ref", "--short", ref], cwd: cwd) {
                 let name = out.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !name.isEmpty { return name.replacingOccurrences(of: "origin/", with: "") }
             } else if ref.hasPrefix("refs/heads/"),
-                      let _ = try? runGitSync(["rev-parse", "--verify", ref], cwd: cwd) {
+                      (try? await runGit(["rev-parse", "--verify", ref], cwd: cwd)) != nil {
                 return String(ref.dropFirst("refs/heads/".count))
             }
         }
-        if let out = try? runGitSync(["symbolic-ref", "--short", "HEAD"], cwd: cwd) {
+        if let out = try? await runGit(["symbolic-ref", "--short", "HEAD"], cwd: cwd) {
             let name = out.trimmingCharacters(in: .whitespacesAndNewlines)
             if !name.isEmpty { return name }
         }
