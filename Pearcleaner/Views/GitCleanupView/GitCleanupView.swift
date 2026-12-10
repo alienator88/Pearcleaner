@@ -854,12 +854,18 @@ struct GitCleanupView: View {
             panel.directoryURL = URL(fileURLWithPath: lastFolder)
         }
         if panel.runModal() == .OK, let url = panel.url {
-            lastFolder = url.path
-            selectedWorktreeIDs = []
-            selectedBranchIDs = []
-            selectedStaleRepoIDs = []
-            engine.startScan(folder: url, depth: depth)
+            handlePickedFolder(url, engine: engine)
         }
+    }
+
+    // engine comes in as a parameter so the post-pick body stays callable on
+    // an unhosted view value; @EnvironmentObject traps outside a hierarchy
+    func handlePickedFolder(_ url: URL, engine: GitCleanupEngine) {
+        lastFolder = url.path
+        selectedWorktreeIDs = []
+        selectedBranchIDs = []
+        selectedStaleRepoIDs = []
+        engine.startScan(folder: url, depth: depth)
     }
 }
 

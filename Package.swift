@@ -174,7 +174,6 @@ let package = Package(
                 "Pearcleaner/Logic/SpaceLens",
                 "Pearcleaner/Logic/TCC",
                 "Pearcleaner/Logic/PKG",
-                "Pearcleaner/Logic/GitCleanup/GitCleanupEngine.swift",
                 "FinderOpen",
                 "TestsPackages",
                 "announcements.json",
@@ -229,6 +228,7 @@ let package = Package(
             ],
             sources: [
                 "Pearcleaner/Logic/SortDirection.swift",
+                "Pearcleaner/Logic/GitCleanup/GitCleanupEngine.swift",
                 "Pearcleaner/Logic/GitCleanup/GitCleanupModels.swift",
                 "Pearcleaner/Logic/GitCleanup/GitCleanupService.swift"
             ]

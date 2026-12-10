@@ -933,6 +933,28 @@ final class GitCleanupServiceTests {
         }
     }
 
+    // MARK: - run-failure pipe close
+
+    @Test func loadWorktreesOnDeletedRepoFailsPromptly() async throws {
+        // Regression: Process.run() throws for a missing currentDirectoryURL,
+        // and before the fix the two pipe drain tasks waited for an EOF that
+        // never arrived (no child ever opened the write ends), so loadWorktrees
+        // hung forever. The catch block now closes both write ends and the
+        // call must throw promptly.
+        let repo = try makeFixtureRepo(name: "repo-run-fail")
+        let repos = try await service.scanBaseFolder(tempDir, depth: 1)
+        #expect(repos.contains { $0.path == resolved(repo) })
+        try FileManager.default.removeItem(at: repo)
+
+        let info = repoInfo(repo)
+        let start = Date()
+        await #expect(throws: (any Error).self) {
+            try await service.loadWorktrees(repo: info)
+        }
+        let elapsed = Date().timeIntervalSince(start)
+        #expect(elapsed < 10, "run-failure path must not hang on pipe EOF, took \(elapsed)s")
+    }
+
     // MARK: - off-default end to end
 
     @Test func repoLevelSortAndFilterAgainstRealRepos() async throws {
