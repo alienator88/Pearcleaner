@@ -68,7 +68,7 @@ struct GitCleanupView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("GitCleanupViewShouldRefresh"))) { _ in
             if !lastFolder.isEmpty {
-                Task { await engine.scan(folder: URL(fileURLWithPath: lastFolder), depth: depth) }
+                engine.startScan(folder: URL(fileURLWithPath: lastFolder), depth: depth)
             }
         }
         .toolbarBackground(.hidden, for: .windowToolbar)
@@ -858,9 +858,7 @@ struct GitCleanupView: View {
             selectedWorktreeIDs = []
             selectedBranchIDs = []
             selectedStaleRepoIDs = []
-            Task {
-                await engine.scan(folder: url, depth: depth)
-            }
+            engine.startScan(folder: url, depth: depth)
         }
     }
 }

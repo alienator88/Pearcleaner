@@ -238,6 +238,22 @@ final class GitCleanupServiceTests {
         #expect(!FileManager.default.fileExists(atPath: wt.path))
     }
 
+    @Test func loadWorktreesSurvivesStatusOutputBeyondPipeBuffer() async throws {
+        // Regression: git status --porcelain output used to be read only
+        // after the child exited. A worktree dirty enough to write more than
+        // the pipe buffer (~64KiB) blocked git on write forever and the
+        // whole scan hung on loading that one repo. Each porcelain line for
+        // an untracked file is at least 43 bytes ("?? " + a temp-dir path),
+        // so 2000 files comfortably exceed the buffer.
+        let repo = try makeFixtureRepo()
+        for i in 0..<2000 {
+            try repo.appendingPathComponent("untracked-\(i).txt").writeToURLHelper("junk\n")
+        }
+        let entries = try await service.loadWorktrees(repo: repoInfo(repo))
+        let main = entries.first { $0.isMainWorktree }!
+        #expect(main.dirtyFileCount == 2000)
+    }
+
     @Test func parallelRemoveWorktreesAcrossReposSucceeds() async throws {
         // two repos, two linked worktrees each: all four removals run concurrently
         let first = try makeFixtureRepo(name: "repo-par-a")
