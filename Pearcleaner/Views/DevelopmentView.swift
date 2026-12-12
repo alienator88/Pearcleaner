@@ -862,10 +862,6 @@ struct WorkspaceStorageCleanerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Image(systemName: "macwindow")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Workspace Storage Cleaner")
                         .font(.headline)
@@ -1157,10 +1153,6 @@ struct PipPackageCleanerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Image(systemName: "shippingbox")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Pip Packages")
                         .font(.headline)

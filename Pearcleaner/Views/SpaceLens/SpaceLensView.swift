@@ -465,21 +465,16 @@ struct SpaceLensView: View {
         .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbar {
             TahoeToolbarItem(placement: .navigation) {
-                HStack(spacing: 12) {
-                    Image(systemName: "chart.pie.fill")
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
-                        .imageScale(.large)
-                    (Text(String(localized: "Space Lens"))
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
-                     + Text(viewModel.rootNode.map { "  \(formatBytes($0.size))" } ?? "")
-                        .font(.system(size: 12))
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                     + Text(viewModel.rootNode.map { "  \($0.url.path == "/" ? String(localized: "Full Disk") : $0.url.path)" } ?? "")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText))
-                        .lineLimit(1)
-                }
+                (Text(String(localized: "Space Lens"))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
+                 + Text(viewModel.rootNode.map { "  \(formatBytes($0.size))" } ?? "")
+                    .font(.system(size: 12))
+                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                 + Text(viewModel.rootNode.map { "  \($0.url.path == "/" ? String(localized: "Full Disk") : $0.url.path)" } ?? "")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText))
+                    .lineLimit(1)
             }
 
             ToolbarItem { Spacer() }
