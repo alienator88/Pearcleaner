@@ -22,6 +22,17 @@ struct ZombieView: View {
     @AppStorage("settings.sentinel.enable") private var sentinel: Bool = false
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
     @AppStorage("settings.general.selectedSort") var selectedSort: SortOptionList = .name
+    // Own direction key (FilesView shares the sort KEY above but keeps its
+    // own direction, the two lists are different surfaces). Same snap-to-
+    // default pattern as the files list: key change resets direction.
+    @AppStorage("settings.general.sortDirectionZombie") var sortDirection: SortDirection =
+        .ascending
+    // True once the user has flipped the toggle (or changed key, which also
+    // writes the key's default). Until then every launch snaps the direction
+    // to the key's defaultDirection, so the upgrade that installs the toggle
+    // keeps the exact order each key showed before.
+    @AppStorage("settings.general.sortDirectionZombieTouched") private var directionTouched = false
+    @State private var lastDirectionUsed: SortDirection? = nil
     @AppStorage("settings.interface.zombieListViewMode") private var viewMode: FileListViewMode = .simple
     @AppStorage("settings.general.confirmAlert") private var confirmAlert: Bool = false
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
@@ -148,7 +159,7 @@ struct ZombieView: View {
                                         ForEach(Array(memoizedFiles.enumerated()), id: \.element) { index, file in
                                             if let fileSize = appState.zombieFile.fileSize[file], let fileIcon = appState.zombieFile.fileIcon[file], let iconImage = fileIcon.map(Image.init(nsImage:)) {
                                                 VStack(spacing: 0) {
-                                                    ZombieFileDetailsItem(size: fileSize, icon: iconImage, path: file, memoizedFiles: $memoizedFiles, isSelected: self.binding(for: file))
+                                                    ZombieFileDetailsItem(size: fileSize, icon: iconImage, path: file, score: appState.zombieFile.fileScore[file] ?? 50, memoizedFiles: $memoizedFiles, isSelected: self.binding(for: file))
 
                                                     if index < memoizedFiles.count - 1 {
                                                         Divider()
@@ -187,13 +198,14 @@ struct ZombieView: View {
                         }
 
                         if appState.trashError {
-                            InfoButton(text: "A trash error has occurred, please open the debug window(⌘+D) to see what went wrong or try again", color: .orange, label: "View Error", warning: true, extraView: {
+                            InfoButton(text: appState.trashErrorMessage ?? "A trash error has occurred, please open the debug window(⌘+D) to see what went wrong or try again", color: .orange, label: "View Error", warning: true, extraView: {
                                 Button("View Debug Window") {
                                     windowController.open(with: ConsoleView(), width: 600, height: 400)
                                 }
                             })
                             .onDisappear {
                                 appState.trashError = false
+                                appState.trashErrorMessage = nil
                             }
                             .padding(.bottom)
                         }
@@ -288,7 +300,7 @@ struct ZombieView: View {
             .transition(.opacity)
             .onAppear {
                 if lastRefreshDate == nil {
-                    lastRefreshDate = Date()
+                    lastRefreshDate = appState.zombieLastRefresh
                 }
             }
             .onChange(of: appState.zombieFile.fileSize) { _ in
@@ -323,7 +335,19 @@ struct ZombieView: View {
                 showAlert = true
             } else {
                 // Only trigger scan if warning has been acknowledged
-                startFileScan()
+                // and no cached scan exists yet
+                if appState.zombieLastRefresh == nil {
+                    startFileScan()
+                } else {
+                    lastRefreshDate = appState.zombieLastRefresh
+                }
+            }
+            // Upgrade installing the toggle must look exactly like before:
+            // until the user flips anything, the persisted direction yields
+            // to the key's defaultDirection. Once touched, the user's choice
+            // survives relaunches.
+            if !directionTouched {
+                sortDirection = selectedSort.defaultDirection
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("ZombieViewShouldRefresh"))) { _ in
@@ -336,7 +360,10 @@ struct ZombieView: View {
                 VStack(alignment: .leading){
                     Text("Orphaned Files").foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText).font(.title2).fontWeight(.bold)
                     Text("Remaining files and folders from previous applications")
-                        .font(.callout).foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                        .font(.callout)
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -372,6 +399,24 @@ struct ZombieView: View {
                     Label(selectedSort.title, systemImage: selectedSort.systemImage)
                 }
                 .help("Sort by \(selectedSort.title). Click to cycle through options")
+
+                SortDirectionToggle(direction: $sortDirection)
+                    .onChange(of: sortDirection) { _ in
+                        updateMemoizedFiles(
+                            for: searchZ, selectedSort: selectedSort, force: true)
+                    }
+                    .onChange(of: selectedSort) { newSort in
+                        // New key, new natural order: reset to the fixed
+                        // direction that key showed before toggles existed.
+                        sortDirection = newSort.defaultDirection
+                    }
+                    .onChange(of: sortDirection) { _ in
+                        // Any direction write counts as touched: the user
+                        // flipped the toggle, or the key-change reset above
+                        // wrote the key's default anyway.
+                        directionTouched = true
+                    }
+
 
                 if appState.showProgress {
                     Button {
@@ -418,6 +463,7 @@ struct ZombieView: View {
             searcher.reversePathsSearch {
                 updateOnMain {
                     self.lastRefreshDate = Date()
+                    appState.zombieLastRefresh = self.lastRefreshDate
                     self.currentSearcher = nil
                     GlobalConsoleManager.shared.appendOutput("✓ Completed orphan file search\n", source: CurrentPage.orphans.title)
                 }
@@ -454,6 +500,7 @@ struct ZombieView: View {
                     if selectedZombieItemsLocal.count == appState.zombieFile.fileSize.keys.count {
                         updateOnMain {
                             appState.zombieFile = .empty
+                            appState.zombieLastRefresh = nil
                             searchZ = ""
                             withAnimation(Animation.easeInOut(duration: animationEnabled ? 0.35 : 0)) {
                                 appState.currentView = .empty
@@ -527,7 +574,11 @@ struct ZombieView: View {
 
 
     private func updateMemoizedFiles(for searchTerm: String, selectedSort: SortOptionList, force: Bool = false) {
-        if !force && searchTerm == lastSearchTermUsed && self.selectedSort == selectedSort {
+        // Direction is part of the memo key: flipping the toggle reuses this
+        // path with force, while any silent direction drift still recomputes.
+        if !force && searchTerm == lastSearchTermUsed && self.selectedSort == selectedSort
+            && sortDirection == lastDirectionUsed
+        {
             return
         }
 
@@ -536,6 +587,7 @@ struct ZombieView: View {
         totalSize = results.totalSize
         lastSearchTermUsed = searchTerm
         self.selectedSort = selectedSort
+        lastDirectionUsed = sortDirection
         updateTotalSizes()
     }
 
@@ -544,20 +596,46 @@ struct ZombieView: View {
 
         let filteredFiles = fileSize.filter { url, _ in searchTerm.isEmpty || url.lastPathComponent.localizedCaseInsensitiveContains(searchTerm) }
 
-        let sortedFilteredFiles = filteredFiles.sorted { (left, right) -> Bool in
+        // Direction applies to the primary comparison only; pins and
+        // tiebreaks keep their order in both directions.
+        let sortedFilteredFiles = Array(filteredFiles).sorted { left, right -> Bool in
             switch selectedSort {
             case .name:
                 return left.key.lastPathComponent.pearFormat() < right.key.lastPathComponent.pearFormat()
             case .size:
-                return left.value > right.value
+                return sortDirection.applied(to: left.value < right.value)
             case .path:
                 return left.key.path.localizedCaseInsensitiveCompare(right.key.path) == .orderedAscending
+            case .score:
+                // Highest orphan confidence first; size breaks ties so the
+                // top of the list is the most certain and biggest wins.
+                let leftScore = appState.zombieFile.fileScore[left.key] ?? 0
+                let rightScore = appState.zombieFile.fileScore[right.key] ?? 0
+                if leftScore != rightScore { return sortDirection.applied(to: leftScore < rightScore) }
+                return left.value > right.value
+            case .age:
+                // Oldest leftovers first; missing dates sink in both
+                // directions.
+                switch (zombieFileAge(left.key), zombieFileAge(right.key)) {
+                case let (leftDate?, rightDate?):
+                    if leftDate != rightDate { return sortDirection.applied(to: leftDate < rightDate) }
+                    return left.value > right.value
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: return left.value > right.value
+                }
             }
         }.map(\.key)
 
         let totalSize = filteredFiles.values.reduce(0, +)
 
         return (sortedFilteredFiles, totalSize)
+    }
+
+    /// Modification date ranks stale leftovers; falls back to creation date.
+    private func zombieFileAge(_ url: URL) -> Date? {
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey])
+        return values?.contentModificationDate ?? values?.creationDate
     }
 
     func calculateTotalSelectedZombieSize() -> String {
@@ -691,9 +769,33 @@ struct ZombieFileDetailsItem: View {
     let size: Int64?
     let icon: Image?
     let path: URL
+    var score: Int = 50
     @Binding var memoizedFiles: [URL]
 
     @Binding var isSelected: Bool
+
+    private var scoreText: String {
+        String(localized: "\(score)% orphan")
+    }
+
+    private var scoreHelp: String {
+        switch score {
+        case 90...:
+            return String(localized: "High confidence: the app that created this file is no longer installed")
+        case 60..<90:
+            return String(localized: "Good confidence: file looks stale and no installed app claims it")
+        default:
+            return String(localized: "Uncertain: only staleness signals matched. Review before removing")
+        }
+    }
+
+    private var badgeColor: Color {
+        switch score {
+        case 90...: return .red
+        case 60..<90: return .orange
+        default: return .yellow
+        }
+    }
 
     var body: some View {
         HStack(alignment: .center, spacing: 15) {
@@ -751,6 +853,17 @@ struct ZombieFileDetailsItem: View {
             }
 
             Spacer()
+
+            // Orphan confidence badge: 0-100 from provenance + usage signals
+            if score >= 50 {
+                Text(verbatim: scoreText)
+                    .font(.caption)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(badgeColor.opacity(0.2)))
+                    .foregroundStyle(badgeColor)
+                    .help(scoreHelp)
+            }
 
             Text(verbatim: "\(formatByte(size: size!).human)")
                 .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)

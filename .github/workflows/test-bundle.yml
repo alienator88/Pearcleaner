@@ -1,0 +1,163 @@
+name: Test bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      only_testing:
+        description: Optional xcodebuild selector, for example PearcleanerTests/LeavesGraphInteractionTests/testGraphClearSearchButton
+        required: false
+        type: string
+        default: ""
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: test-bundle-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Compile and run PearcleanerTests
+    # Compiles the test bundle (the only machine that catches harness and
+    # AXDriver API drift) and runs the battery. CI runners own their screen,
+    # so the focus-free design is what makes the run safe; the frontmost
+    # menu test stays opt-in and skips by default.
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve SwiftPM dependencies
+        run: xcodebuild -project Pearcleaner.xcodeproj -scheme "Pearcleaner Debug" -resolvePackageDependencies -derivedDataPath "$RUNNER_TEMP/derived"
+
+      - name: Compile axdriver ahead of the battery
+        # The harness compiles the driver lazily on first press, but doing
+        # it here surfaces a compile break as its own step instead of a
+        # wall of XCTSkips, and warms the cache the tests then reuse.
+        run: |
+          mkdir -p "$HOME/Library/Caches/PearcleanerTests-axdriver"
+          swiftc -sdk "$(xcrun --show-sdk-path)" -O \
+            PearcleanerTests/AXDriver.swift \
+            -o "$HOME/Library/Caches/PearcleanerTests-axdriver/axdriver"
+          "$HOME/Library/Caches/PearcleanerTests-axdriver/axdriver" && exit 64 || test $? -eq 64
+
+      - name: Grant axdriver Accessibility trust
+        # The driver subprocess needs its own AX grant; without it every
+        # driver test skips. No one can approve the GUI prompt on an
+        # unattended runner, so seed the user TCC.db directly the same way
+        # the runner image itself grants /bin/bash and osascript
+        # (actions/runner-images configure-tccdb-macos.sh): path client,
+        # NULL csreq, auth_value=2. tccd re-reads the database after a
+        # restart. If this ever stops working, CI can set
+        # PEARCLEANER_TESTS_SKIP_AX=1 and the driver battery skips cleanly.
+        #
+        # TCC charges an AX call to the responsible process, not the
+        # calling binary: a driver spawned from bash inherits /bin/bash's
+        # image-seeded grant, but a driver spawned by the test host is
+        # charged to the host app, which has no grant of its own. So the
+        # grant must cover the rebuilt-per-run host binary path as well.
+        run: |
+          DRIVER="$HOME/Library/Caches/PearcleanerTests-axdriver/axdriver"
+          HOST="$RUNNER_TEMP/derived/Build/Products/Debug/Pearcleaner.app/Contents/MacOS/Pearcleaner"
+          grant() {
+            # Match both the driver path and the app identity that tccd reports
+            # as responsible for AX requests from the test process tree.
+            sudo sqlite3 "$1" "INSERT OR REPLACE INTO access (
+              service, client, client_type, auth_value, auth_reason, auth_version,
+              csreq, policy_id, indirect_object_identifier_type,
+              indirect_object_identifier, indirect_object_code_identity,
+              flags, last_modified, pid, pid_version, boot_uuid, last_reminded
+            ) VALUES (
+              'kTCCServiceAccessibility', '$2', $3, 2, 0, 1,
+              NULL, NULL, NULL, 'UNUSED', NULL,
+              0, strftime('%s','now'), NULL, NULL, 'UNUSED', strftime('%s','now')
+            );"
+          }
+          # Keep the driver's own path grant for shell probes, and grant the
+          # test host both by executable path and by bundle ID. The TCC log
+          # names Pearcleaner as the responsible client for its child process.
+          grant "/Library/Application Support/com.apple.TCC/TCC.db" "$DRIVER" 1
+          grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "$DRIVER" 1
+          grant "/Library/Application Support/com.apple.TCC/TCC.db" "$HOST" 1
+          grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "$HOST" 1
+          grant "/Library/Application Support/com.apple.TCC/TCC.db" "com.alienator88.Pearcleaner" 0
+          grant "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "com.alienator88.Pearcleaner" 0
+          sudo killall tccd || true
+          "$DRIVER" && exit 64 || test $? -eq 64
+
+      - name: Record TCC grant state
+        # Trust seeding has silently not taken effect on the runner, so
+        # dump the evidence the next iteration needs: what OS this is,
+        # which TCC.db files tccd actually holds open (macOS 27 moves the
+        # user db under ProtectedSystem), the seeded rows themselves, the
+        # driver's code signature, and a fail-fast trust probe via the
+        # press route (prints UNTRUSTED instead of waiting out a prompt).
+        # Pure diagnostics: never fails the job.
+        run: |
+          set +e
+          sw_vers
+          echo "--- tccd open TCC.db files ---"
+          sudo lsof -c tccd -Fn 2>/dev/null | sed -n 's/^n//p' | grep 'com.apple.TCC/TCC.db$' | sort -u
+          echo "--- ProtectedSystem layout probe ---"
+          sudo find /private/var/containers/Data/ProtectedSystem -maxdepth 8 -name TCC.db -print 2>/dev/null | head -5
+          DRIVER="$HOME/Library/Caches/PearcleanerTests-axdriver/axdriver"
+          echo "--- system db rows ---"
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
+            "SELECT client, client_type, auth_value, csreq IS NULL, boot_uuid FROM access WHERE service='kTCCServiceAccessibility';"
+          echo "--- user db rows ---"
+          sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" \
+            "SELECT client, client_type, auth_value, csreq IS NULL, boot_uuid FROM access WHERE service='kTCCServiceAccessibility';"
+          echo "--- driver signature ---"
+          codesign -dv "$DRIVER" 2>&1 | head -6
+          codesign -v "$DRIVER" 2>&1
+          echo "--- fail-fast trust probe (UNTRUSTED = grant did not take) ---"
+          "$DRIVER" press $$ - -; echo "probe rc=$?"
+          echo "--- host binary on disk + seeded? (responsible-process grant) ---"
+          ls -l "$RUNNER_TEMP/derived/Build/Products/Debug/Pearcleaner.app/Contents/MacOS/Pearcleaner" 2>&1 | head -2
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
+            "SELECT client, auth_value FROM access WHERE service='kTCCServiceAccessibility' AND client LIKE '%Pearcleaner.app%';"
+          set -e
+
+      - name: Run tests
+        env:
+          ONLY_TESTING: ${{ inputs.only_testing }}
+        run: |
+          TEST_SELECTOR="${ONLY_TESTING:-PearcleanerTests}"
+          xcodebuild test \
+            -project Pearcleaner.xcodeproj \
+            -scheme "Pearcleaner Debug" \
+            -destination "platform=macOS" \
+            "-only-testing:$TEST_SELECTOR" \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_IDENTITY=- CODE_SIGNING_REQUIRED=NO
+
+      # Frontmost tests run last: they activate and drive the real app on
+      # the runner's GUI session, and whatever they leave behind (open menus,
+      # a live app process) has nothing after it to break. A leftover host
+      # from this step is what previously wedged the full battery when the
+      # order was reversed, so also kill the app on exit.
+      - name: Run frontmost sorting interaction tests
+        run: |
+          xcodebuild test \
+            -project Pearcleaner.xcodeproj \
+            -scheme "Pearcleaner Frontmost Sorting" \
+            -destination "platform=macOS" \
+            -only-testing:PearcleanerTests/SortingControlsInteractionTests \
+            -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            TEST_RUNNER_PEARCLEANER_TESTS_ALLOW_FRONTMOST=1 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_IDENTITY=- CODE_SIGNING_REQUIRED=NO
+          pkill -x Pearcleaner || true
+
+      - name: Capture TCC accessibility decisions
+        if: always()
+        # The grant works for a driver launched from bash but not from the
+        # XCTest host. Capture tccd's decision records from the test window
+        # so the next fix targets the responsible client, not a guess.
+        run: |
+          set +e
+          echo "--- TCC events for Accessibility or Pearcleaner attribution ---"
+          sudo log show --last 15m --style compact \
+            --predicate 'process == "tccd" AND subsystem == "com.apple.TCC" AND (eventMessage CONTAINS[c] "kTCCServiceAccessibility" OR eventMessage CONTAINS[c] "Pearcleaner")' 2>/dev/null \
+            | tail -100
+          exit 0

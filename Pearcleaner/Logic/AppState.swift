@@ -41,6 +41,7 @@ class AppState: ObservableObject {
     @Published var externalPaths: [URL] = []  // for handling multiple app from drops or deeplinks
     @Published var selectedEnvironment: PathEnv?  // for handling dev environments
     @Published var trashError: Bool = false
+    @Published var trashErrorMessage: String?
     @Published var isGridMode: Bool = false
 
     // Volume information
@@ -49,6 +50,27 @@ class AppState: ObservableObject {
 
     // Per-app sensitivity level (session-only, not persisted)
     @Published var perAppSensitivity: [String: SearchSensitivityLevel] = [:]
+
+    // MARK: - Page scan caches
+    // MainWindow rebuilds every page view on each switch, so @State inside
+    // those views dies with the view. Results live here instead, and each
+    // page's refresh timestamp doubles as its scanned-once marker: nil =
+    // never scanned, so the view scans on first appear only, and any later
+    // appear shows the cache. Refresh buttons and the menu's ShouldRefresh
+    // notifications remain the explicit ways to rescan.
+    @Published var zombieLastRefresh: Date?
+    @Published var packageItems: [PackageInfo] = []
+    @Published var packageLastRefresh: Date?
+    @Published var pluginItems: [PluginInfo] = []
+    @Published var pluginLastRefresh: Date?
+    @Published var serviceItems: [LaunchItem] = []
+    @Published var serviceLastRefresh: Date?
+    @Published var snapshotItems: [TMSnapshot] = []
+    @Published var snapshotLastRefresh: Date?
+    @Published var systemJunkItems: [PruneableItem] = []
+    @Published var systemJunkLastRefresh: Date?
+    @Published var devVMGroupsByTool: [String: [VMContainerGroup]] = [:]
+    @Published var devVMScanDone: Date?
 
     func getBundleSize(for appInfo: AppInfo, updateState: @escaping (Int64) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
@@ -126,7 +148,8 @@ class AppState: ObservableObject {
         self.zombieFile = ZombieFile(
             id: UUID(),
             fileSize: [:],
-            fileIcon: [:]
+            fileIcon: [:],
+            fileScore: [:]
         )
 
         updateExtensionStatus()
@@ -555,11 +578,12 @@ struct ZombieFile: Identifiable, Equatable, Hashable {
     let id: UUID
     var fileSize: [URL: Int64]  // Logical file sizes (matches Finder)
     var fileIcon: [URL: NSImage?]
+    var fileScore: [URL: Int]  // 0-100 orphan confidence from UsageScoreEngine
     var totalSize: Int64 {
         return fileSize.values.reduce(0, +)
     }
 
-    static let empty = ZombieFile(id: UUID(), fileSize: [:], fileIcon: [:])
+    static let empty = ZombieFile(id: UUID(), fileSize: [:], fileIcon: [:], fileScore: [:])
 
 }
 
@@ -686,7 +710,11 @@ enum CurrentPage: Int, CaseIterable, Identifiable {
     case packages
     case plugins
     case services
+    case snapshots
     case updater
+    case spaceLens
+    case gitCleanup
+    case systemJunk
 
     var id: Int { rawValue }
 
@@ -728,8 +756,16 @@ enum CurrentPage: Int, CaseIterable, Identifiable {
             return (String(localized: "Plugins"), "puzzlepiece")
         case .services:
             return (String(localized: "Services"), "gearshape.2")
+        case .snapshots:
+            return (String(localized: "Snapshots"), "clock.arrow.circlepath")
+        case .spaceLens:
+            return (String(localized: "Space Lens"), "chart.pie.fill")
         case .updater:
             return (String(localized: "Updater"), "arrow.down.circle")
+        case .gitCleanup:
+            return (String(localized: "Git Cleanup"), "arrow.triangle.branch")
+        case .systemJunk:
+            return (String(localized: "System Junk"), "trash.circle")
         }
     }
 
@@ -747,6 +783,17 @@ enum SortOption: Int, CaseIterable, Identifiable {
     case lastUsedDate
 
     var id: Int { rawValue }
+
+    /// Direction the sidebar list showed BEFORE the direction toggle existed,
+    /// so opening the app looks identical for every sort key until the user
+    /// flips the toggle: name was A-to-Z, size was largest-first, dates were
+    /// newest-first.
+    var defaultDirection: SortDirection {
+        switch self {
+        case .alphabetical: .ascending
+        case .size, .creationDate, .dateAdded, .contentChangeDate, .lastUsedDate: .descending
+        }
+    }
 
     var title: String {
         let titles: [String] = [
@@ -766,12 +813,27 @@ enum SortOptionList: String, CaseIterable {
     case name = "name"
     case path = "path"
     case size = "size"
+    case score = "score"
+    case age = "age"
+
+    /// Direction each key showed before the toggle existed: name/path were
+    /// A-to-Z, size/score were biggest-first, age was oldest-first. Both the
+    /// Files and Zombie views read this so switching keys snaps back to the
+    /// order users already know.
+    var defaultDirection: SortDirection {
+        switch self {
+        case .name, .path, .age: .ascending
+        case .size, .score: .descending
+        }
+    }
 
     var title: String {
         switch self {
         case .name: return String(localized: "Name")
         case .path: return String(localized: "Path")
         case .size: return String(localized: "Size")
+        case .score: return String(localized: "Score")
+        case .age: return String(localized: "Age")
         }
     }
 
@@ -780,6 +842,8 @@ enum SortOptionList: String, CaseIterable {
         case .name: return "textformat"
         case .path: return "folder"
         case .size: return "number"
+        case .score: return "chart.bar"
+        case .age: return "clock"
         }
     }
 }
@@ -798,7 +862,7 @@ enum CurrentTabView: Int, CaseIterable {
         case .interface: return String(localized: "Interface")
         case .folders: return String(localized: "Folders")
         case .update: return String(localized: "Update")
-        case .helper: return String(localized: "Helper")
+        case .helper: return String(localized: "Privilege")
         case .about: return String(localized: "About")
         }
     }

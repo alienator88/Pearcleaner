@@ -18,6 +18,16 @@ struct AppSearchView: View {
     @State private var search: String = ""
     @AppStorage("settings.general.selectedSortAppsList") var selectedSortOption: SortOption =
         .alphabetical
+    // Persists the sidebar direction per RawRepresentable String-raw, same
+    // trick as selectedSortOption above. Only visible once the user flips it:
+    // onAppear snaps it to the key's defaultDirection, which is today's order.
+    @AppStorage("settings.general.sortDirectionAppsList") var sortDirection: SortDirection =
+        .ascending
+    // True once the user has flipped the toggle (or changed key, which also
+    // writes the key's default). Until then every launch snaps the direction
+    // to the key's defaultDirection, so the upgrade that installs the toggle
+    // keeps the exact order each key showed before.
+    @AppStorage("settings.general.sortDirectionAppsListTouched") private var directionTouched = false
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
     @AppStorage("settings.interface.multiSelect") private var multiSelect: Bool = false
     @AppStorage("settings.general.sidebarWidth") private var sidebarWidth: Double = 265
@@ -63,6 +73,24 @@ struct AppSearchView: View {
         .onAppear {
             // Initialize grid mode based on current sidebar width
             appState.isGridMode = sidebarWidth > 316
+            // Upgrade installing the toggle must look exactly like before:
+            // until the user flips anything, the persisted direction yields
+            // to the key's defaultDirection. Once touched, the user's choice
+            // is the truth and survives relaunches.
+            if !directionTouched {
+                sortDirection = selectedSortOption.defaultDirection
+            }
+        }
+        .onChange(of: selectedSortOption) { newOption in
+            // New key, new natural order: every key has a fixed direction it
+            // showed before toggles existed, and that is the honest default.
+            sortDirection = newOption.defaultDirection
+        }
+        .onChange(of: sortDirection) { _ in
+            // Any direction write counts as touched: the user flipped the
+            // toggle, or the key-change reset above wrote the key's default
+            // (which the snap would write anyway, so marking it is harmless).
+            directionTouched = true
         }
         .onChange(of: sidebarWidth) { newWidth in
             // Update grid mode when sidebar width changes programmatically
@@ -151,31 +179,60 @@ struct AppSearchView: View {
             apps = searchResults.map { $0.item }
         }
 
-        // Sort based on the selected option
+        // Sort based on the selected option. Date keys apply the direction
+        // to the primary comparison only: unknown dates sink in both
+        // directions, and the direction toggle flips the primary order.
         switch selectedSortOption {
         case .alphabetical:
-            return apps.sorted {
+            return sortDirection.sorted(apps) {
                 $0.appName.replacingOccurrences(of: ".", with: "").sortKey
                     < $1.appName.replacingOccurrences(of: ".", with: "").sortKey
             }
         case .size:
-            return apps.sorted { $0.bundleSize > $1.bundleSize }
+            return sortDirection.sorted(apps) { $0.bundleSize < $1.bundleSize }
         case .creationDate:
-            return apps.sorted {
-                ($0.creationDate ?? Date.distantPast) > ($1.creationDate ?? Date.distantPast)
+            return apps.sorted { lhs, rhs in
+                switch (lhs.creationDate, rhs.creationDate) {
+                case let (l?, r?):
+                    if l != r { return sortDirection.applied(to: l < r) }
+                    return false
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: return false
+                }
             }
         case .dateAdded:
-            return apps.sorted {
-                ($0.dateAdded ?? Date.distantPast) > ($1.dateAdded ?? Date.distantPast)
+            return apps.sorted { lhs, rhs in
+                switch (lhs.dateAdded, rhs.dateAdded) {
+                case let (l?, r?):
+                    if l != r { return sortDirection.applied(to: l < r) }
+                    return false
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: return false
+                }
             }
         case .contentChangeDate:
-            return apps.sorted {
-                ($0.contentChangeDate ?? Date.distantPast)
-                    > ($1.contentChangeDate ?? Date.distantPast)
+            return apps.sorted { lhs, rhs in
+                switch (lhs.contentChangeDate, rhs.contentChangeDate) {
+                case let (l?, r?):
+                    if l != r { return sortDirection.applied(to: l < r) }
+                    return false
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: return false
+                }
             }
         case .lastUsedDate:
-            return apps.sorted {
-                ($0.lastUsedDate ?? Date.distantPast) > ($1.lastUsedDate ?? Date.distantPast)
+            return apps.sorted { lhs, rhs in
+                switch (lhs.lastUsedDate, rhs.lastUsedDate) {
+                case let (l?, r?):
+                    if l != r { return sortDirection.applied(to: l < r) }
+                    return false
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: return false
+                }
             }
         }
 

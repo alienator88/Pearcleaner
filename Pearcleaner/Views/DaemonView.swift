@@ -8,7 +8,7 @@
 import SwiftUI
 import AlinFoundation
 
-struct LaunchItem: Identifiable, Hashable, Equatable {
+struct LaunchItem: Identifiable, Hashable, Equatable, Sendable {
     let id = UUID()
     let label: String
     let path: String
@@ -19,7 +19,7 @@ struct LaunchItem: Identifiable, Hashable, Equatable {
     let bundlePath: String?
     let embeddedPlistPaths: [String] // Additional embedded plist locations
     
-    enum LaunchItemType: String, CaseIterable {
+    enum LaunchItemType: String, CaseIterable, Sendable {
         case agent = "Launch Agent"
         case daemon = "Launch Daemon"
         case service = "XPC Service"
@@ -42,6 +42,8 @@ struct DaemonView: View {
     @State private var isLoading: Bool = false
     @State private var lastRefreshDate: Date?
     @State private var selectedFilter: LaunchItemFilter = .all
+    @State private var selectedSort: LaunchItemSortOption = .name
+    @State private var sortDirection: SortDirection = .ascending
     @State private var searchText: String = ""
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
     
@@ -66,6 +68,27 @@ struct DaemonView: View {
             }
         }
     }
+
+    enum LaunchItemSortOption: String, CaseIterable {
+        case name = "Name"
+        case type = "Type"
+        case status = "Status"
+
+        var systemImage: String {
+            switch self {
+            case .name: "list.bullet"
+            case .type: "square.stack.3d.up"
+            case .status: "circle.lefthalf.filled"
+            }
+        }
+
+        /// Direction each key showed before the toggle existed.
+        var defaultDirection: SortDirection {
+            switch self {
+            case .name, .type, .status: .ascending
+            }
+        }
+    }
     
     private var filteredItems: [LaunchItem] {
         var items = launchItems.filter { !$0.label.hasPrefix("com.apple.") }
@@ -82,19 +105,42 @@ struct DaemonView: View {
         // Apply type/status filter
         switch selectedFilter {
         case .all:
-            return items
+            break
         case .loaded:
-            return items.filter { isItemLoaded($0) }
+            items = items.filter { isItemLoaded($0) }
         case .unloaded:
-            return items.filter { !isItemLoaded($0) }
+            items = items.filter { !isItemLoaded($0) }
         case .running:
-            return items.filter { isItemRunning($0) }
+            items = items.filter { isItemRunning($0) }
         case .agents:
-            return items.filter { $0.type == .agent }
+            items = items.filter { $0.type == .agent }
         case .daemons:
-            return items.filter { $0.type == .daemon }
+            items = items.filter { $0.type == .daemon }
         case .services:
-            return items.filter { $0.type == .service }
+            items = items.filter { $0.type == .service }
+        }
+
+        return items.sorted { first, second in
+            switch selectedSort {
+            case .name:
+                let nameOrder = first.label.localizedCaseInsensitiveCompare(second.label)
+                if nameOrder != .orderedSame {
+                    return sortDirection.applied(to: nameOrder == .orderedAscending)
+                }
+                return first.path.localizedCaseInsensitiveCompare(second.path) == .orderedAscending
+            case .type:
+                let typeOrder = first.type.rawValue.localizedCaseInsensitiveCompare(second.type.rawValue)
+                if typeOrder != .orderedSame {
+                    return sortDirection.applied(to: typeOrder == .orderedAscending)
+                }
+                return first.label.localizedCaseInsensitiveCompare(second.label) == .orderedAscending
+            case .status:
+                let statusOrder = friendlyStatus(for: first).localizedCaseInsensitiveCompare(friendlyStatus(for: second))
+                if statusOrder != .orderedSame {
+                    return sortDirection.applied(to: statusOrder == .orderedAscending)
+                }
+                return first.label.localizedCaseInsensitiveCompare(second.label) == .orderedAscending
+            }
         }
     }
     
@@ -268,8 +314,11 @@ struct DaemonView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding([.horizontal], 20)
         .onAppear {
-            if launchItems.isEmpty {
+            if appState.serviceLastRefresh == nil {
                 refreshLaunchItems()
+            } else if !isLoading {
+                launchItems = appState.serviceItems
+                lastRefreshDate = appState.serviceLastRefresh
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("DaemonViewShouldRefresh"))) { _ in
@@ -315,6 +364,25 @@ struct DaemonView: View {
                 .labelStyle(.titleAndIcon)
                 .menuIndicator(.hidden)
 
+                Menu {
+                    ForEach(LaunchItemSortOption.allCases, id: \.self) { option in
+                        Button {
+                            selectedSort = option
+                        } label: {
+                            Label(option.rawValue, systemImage: option.systemImage)
+                        }
+                    }
+                } label: {
+                    Label(selectedSort.rawValue, systemImage: selectedSort.systemImage)
+                }
+                .labelStyle(.titleAndIcon)
+                .menuIndicator(.hidden)
+
+                SortDirectionToggle(direction: $sortDirection)
+                    .onChange(of: selectedSort) { newSort in
+                        sortDirection = newSort.defaultDirection
+                    }
+
                 Button {
                     refreshLaunchItems()
                 } label: {
@@ -340,6 +408,8 @@ struct DaemonView: View {
                     return first.label.localizedCaseInsensitiveCompare(second.label) == .orderedAscending
                 }
                 self.lastRefreshDate = Date()
+                appState.serviceItems = self.launchItems
+                appState.serviceLastRefresh = self.lastRefreshDate
                 self.isLoading = false
                 GlobalConsoleManager.shared.appendOutput("✓ Loaded \(items.count) launch services\n", source: CurrentPage.services.title)
             }
@@ -1071,9 +1141,10 @@ private func runDirectShellCommand(command: String) -> (Bool, String) {
     task.standardError = pipe
     
     task.launch()
-    task.waitUntilExit()
     
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    task.waitUntilExit()
+    
     let output = String(data: data, encoding: .utf8) ?? ""
     
     return (task.terminationStatus == 0, output)
