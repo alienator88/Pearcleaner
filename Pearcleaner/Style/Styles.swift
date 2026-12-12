@@ -1038,11 +1038,23 @@ extension View {
 // MARK: - Collapsible GroupBox Style
 
 struct CollapsibleGroupBoxStyle: GroupBoxStyle {
+
+    /// Optional header checkbox: select-all control for the section's
+    /// rows. Separate from the collapse button so both stay keyboard-
+    /// reachable.
+    struct Selection {
+        let isSelected: Bool
+        let isIndeterminate: Bool
+        let help: String
+        let onToggle: () -> Void
+    }
+
     let icon: String?
     let title: String
     let count: Int
     let isCollapsed: Bool
     let isLoading: Bool
+    let selection: Selection?
     let onToggle: () -> Void
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
     @Environment(\.colorScheme) var colorScheme
@@ -1053,6 +1065,7 @@ struct CollapsibleGroupBoxStyle: GroupBoxStyle {
         count: Int,
         isCollapsed: Bool,
         isLoading: Bool = false,
+        selection: Selection? = nil,
         onToggle: @escaping () -> Void
     ) {
         self.icon = icon
@@ -1060,47 +1073,61 @@ struct CollapsibleGroupBoxStyle: GroupBoxStyle {
         self.count = count
         self.isCollapsed = isCollapsed
         self.isLoading = isLoading
+        self.selection = selection
         self.onToggle = onToggle
     }
 
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(action: {
-                withAnimation(.easeInOut(duration: animationEnabled ? 0.3 : 0)) {
-                    onToggle()
-                }
-            }) {
-                HStack {
-                    Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                        .font(.caption)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                        .frame(width: 10)
-
-                    if let icon = icon {
-                        Image(systemName: icon)
-                            .font(.headline)
-                            .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
-                            .frame(width: 20)
+            HStack {
+                if let selection = selection {
+                    Button(action: selection.onToggle) {
+                        Image(systemName: selection.isSelected ? "checkmark.circle.fill" : (selection.isIndeterminate ? "minus.circle.fill" : "circle"))
+                            .foregroundStyle(selection.isSelected || selection.isIndeterminate ? .blue : ThemeColors.shared(for: colorScheme).secondaryText)
+                            .font(.title3)
                     }
+                    .buttonStyle(.plain)
+                    .help(selection.help)
+                    .accessibilityLabel(selection.help)
+                }
 
-                    Text(title)
-                        .font(.headline)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
-
-                    if isLoading {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Text(verbatim: "(\(count))")
+                Button(action: {
+                    withAnimation(.easeInOut(duration: animationEnabled ? 0.3 : 0)) {
+                        onToggle()
+                    }
+                }) {
+                    HStack {
+                        Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                             .font(.caption)
                             .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                    }
+                            .frame(width: 10)
 
-                    Spacer()
+                        if let icon = icon {
+                            Image(systemName: icon)
+                                .font(.headline)
+                                .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
+                                .frame(width: 20)
+                        }
+
+                        Text(title)
+                            .font(.headline)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
+
+                        if isLoading {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Text(verbatim: "(\(count))")
+                                .font(.caption)
+                                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                        }
+
+                        Spacer()
+                    }
                 }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
             configuration.content
         }
@@ -1116,6 +1143,7 @@ extension GroupBoxStyle where Self == CollapsibleGroupBoxStyle {
         count: Int,
         isCollapsed: Bool,
         isLoading: Bool = false,
+        selection: CollapsibleGroupBoxStyle.Selection? = nil,
         onToggle: @escaping () -> Void
     ) -> CollapsibleGroupBoxStyle {
         CollapsibleGroupBoxStyle(
@@ -1124,6 +1152,7 @@ extension GroupBoxStyle where Self == CollapsibleGroupBoxStyle {
             count: count,
             isCollapsed: isCollapsed,
             isLoading: isLoading,
+            selection: selection,
             onToggle: onToggle
         )
     }

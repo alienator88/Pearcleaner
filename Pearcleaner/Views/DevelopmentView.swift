@@ -31,6 +31,7 @@ struct EnvironmentCleanerView: View {
     @State private var vmGroupsByTool: [String: [VMContainerGroup]] = [:]
     @State private var vmScanActive = false
     @State private var vmScanNeedsRefresh = false
+    @State private var notFoundCollapsed = true
 
     // MARK: - Data from the engine
 
@@ -39,6 +40,13 @@ struct EnvironmentCleanerView: View {
         devEngine.environmentNames
             .compactMap { devEngine.results[$0] }
             .filter { env in env.entries.contains { $0.exists } }
+    }
+
+    /// Every analyzed environment, including ones whose paths are all
+    /// missing from disk: feeds the merged "All" list so those sections
+    /// can park under the Not Found bucket instead of vanishing.
+    private var allAnalyzedEnvironments: [DevEnvironmentAnalysis] {
+        devEngine.environmentNames.compactMap { devEngine.results[$0] }
     }
 
     /// Group-level sort: the same rule the rows use, applied to each
@@ -126,7 +134,7 @@ struct EnvironmentCleanerView: View {
         let environments: [DevEnvironmentAnalysis]
         var groupsByTool = vmGroupsByTool
         if selectedName == "All" {
-            environments = analyzedEnvironments
+            environments = allAnalyzedEnvironments
         } else {
             // One tool's section only: its catalog entries plus its entities.
             environments = devEngine.results[selectedName].map { [$0] } ?? []
@@ -140,6 +148,16 @@ struct EnvironmentCleanerView: View {
         let search = searchText.trimmingCharacters(in: .whitespaces)
         return VMContainerPresentation.filteredSections(merged, search: search)
             .sorted { compareSections($0, $1) }
+    }
+
+    /// Sections with content on disk or from the VM scanner, in sorted order.
+    private var normalSections: [VMContainerPresentation.MergedSection] {
+        displayedSections.filter { !$0.isNotFound }
+    }
+
+    /// Sections whose every path is missing, parked at the end of the list.
+    private var notFoundSections: [VMContainerPresentation.MergedSection] {
+        displayedSections.filter { $0.isNotFound }
     }
 
     private func refreshVMScan() {
@@ -222,6 +240,7 @@ struct EnvironmentCleanerView: View {
             count: section.rowCount,
             isCollapsed: isCollapsed,
             isLoading: section.isVMLoading && section.rowCount == 0,
+            selection: sectionSelection(section),
             onToggle: {
                 if isCollapsed {
                     collapsedCategories.remove(section.name)
@@ -237,6 +256,27 @@ struct EnvironmentCleanerView: View {
                 .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
                 .padding(.trailing, 8)
         }
+    }
+
+    /// Header checkbox wiring for one section: checked when every
+    /// selectable row is selected, indeterminate when only some are.
+    private func sectionSelection(_ section: VMContainerPresentation.MergedSection) -> CollapsibleGroupBoxStyle.Selection? {
+        let selectable = section.entries.filter(\.exists)
+        guard !selectable.isEmpty else { return nil }
+        let isSelected = selectable.allSatisfy { selectedPaths.contains($0.rawPath) }
+        let isIndeterminate = !isSelected && selectable.contains { selectedPaths.contains($0.rawPath) }
+        return CollapsibleGroupBoxStyle.Selection(
+            isSelected: isSelected,
+            isIndeterminate: isIndeterminate,
+            help: isSelected ? "Deselect all paths in \(section.name)" : "Select all paths in \(section.name)",
+            onToggle: {
+                if isSelected {
+                    selectedPaths.subtract(selectable.map(\.rawPath))
+                } else {
+                    selectedPaths.formUnion(selectable.map(\.rawPath))
+                }
+            }
+        )
     }
 
     /// Row count across the rendered sections ("All" = every section's rows).
@@ -327,8 +367,24 @@ struct EnvironmentCleanerView: View {
 
                 ScrollView {
                     LazyVStack(spacing: 10) {
-                        ForEach(displayedSections) { section in
+                        ForEach(normalSections) { section in
                             mergedSectionBox(section)
+                        }
+
+                        if !notFoundSections.isEmpty {
+                            GroupBox {
+                                if !notFoundCollapsed {
+                                    ForEach(notFoundSections) { section in
+                                        mergedSectionBox(section)
+                                    }
+                                }
+                            } .groupBoxStyle(.collapsible(
+                                icon: nil,
+                                title: "Not Found",
+                                count: notFoundSections.count,
+                                isCollapsed: notFoundCollapsed,
+                                onToggle: { notFoundCollapsed.toggle() }
+                            ))
                         }
 
                         if devEngine.isRunning && analyzedEnvironments.isEmpty {
@@ -575,8 +631,20 @@ struct EnvironmentCleanerView: View {
                 }
                 .labelStyle(.titleAndIcon)
                 .menuIndicator(.hidden)
+                .help("Sort environments and paths by name, size, age or folder")
 
                 SortDirectionToggle(direction: $devSortDirection)
+                    .onChange(of: devSortOption) { newOption in
+                        // New key, new natural order: reset to the fixed direction
+                        // that key showed before the toggle existed.
+                        devSortDirection = newOption.defaultDirection
+                    }
+                    .onChange(of: devSortDirection) { _ in
+                        // Direction writes count as touched: the user flipped the
+                        // toggle, or a key change wrote the key's default (the
+                        // onAppear snap would write it anyway).
+                        directionTouched = true
+                    }
 
                 Button {
                     refreshPaths(force: true)
@@ -634,36 +702,6 @@ struct EnvironmentCleanerView: View {
             }
 
             Spacer()
-
-            Menu {
-                ForEach(DevSortOption.allCases, id: \.self) { option in
-                    Button {
-                        devSortOption = option
-                    } label: {
-                        Label(option.title, systemImage: option.systemImage)
-                    }
-                }
-            } label: {
-                Label(devSortOption.title, systemImage: "arrow.up.arrow.down")
-                    .font(.caption)
-            }
-            .controlSize(.small)
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("Sort environments and paths by name, size, age or folder")
-
-            SortDirectionToggle(direction: $devSortDirection)
-                .onChange(of: devSortOption) { newOption in
-                    // New key, new natural order: reset to the fixed direction
-                    // that key showed before the toggle existed.
-                    devSortDirection = newOption.defaultDirection
-                }
-                .onChange(of: devSortDirection) { _ in
-                    // Direction writes count as touched: the user flipped the
-                    // toggle, or a key change wrote the key's default (the
-                    // onAppear snap would write it anyway).
-                    directionTouched = true
-                }
         }
         .padding(.vertical)
     }
@@ -824,10 +862,6 @@ struct WorkspaceStorageCleanerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Image(systemName: "macwindow")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Workspace Storage Cleaner")
                         .font(.headline)
@@ -1119,10 +1153,6 @@ struct PipPackageCleanerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Image(systemName: "shippingbox")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Pip Packages")
                         .font(.headline)
