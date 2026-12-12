@@ -96,6 +96,14 @@ enum VMContainerPresentation {
         var isEmpty: Bool {
             entries.isEmpty && groups.isEmpty && !isVMLoading
         }
+
+        /// Every catalog path is missing from disk and the VM scanner
+        /// reported no entities. Note-only groups do not count as content.
+        /// The view parks such sections under the collapsed "Not Found"
+        /// bucket at the end.
+        var isNotFound: Bool {
+            !isVMLoading && !entries.contains { $0.exists } && groups.flatMap(\.items).isEmpty
+        }
     }
 
     /// Merges analyzed environments with the scanner's per-tool groups by

@@ -251,6 +251,51 @@ struct VMContainerPresentationTests {
         #expect(merged.map(\.name) == ["Ansible", "cargo"])
     }
 
+    // MARK: - MergedSection.isNotFound
+
+    private func section(
+        entries: [DevPathAnalysis] = [],
+        groups: [VMContainerGroup] = [],
+        isVMLoading: Bool = false
+    ) -> VMContainerPresentation.MergedSection {
+        VMContainerPresentation.MergedSection(
+            name: "Docker",
+            icon: nil,
+            entries: entries,
+            groups: groups,
+            isVMLoading: isVMLoading
+        )
+    }
+
+    @Test func testIsNotFoundAllEntriesMissing() {
+        let s = section(entries: [analysis("~/a/", exists: false), analysis("~/b/", exists: false)])
+        #expect(s.isNotFound)
+    }
+
+    @Test func testIsNotFoundOneEntryExists() {
+        let s = section(entries: [analysis("~/a/", exists: false), analysis("~/b/", exists: true)])
+        #expect(!s.isNotFound)
+    }
+
+    @Test func testIsNotFoundVMGroupWithItemsCountsAsContent() {
+        let s = section(groups: [group(items: [item("nginx")])])
+        #expect(!s.isNotFound)
+    }
+
+    @Test func testIsNotFoundLoadingSectionNeverCounts() {
+        let s = section(isVMLoading: true)
+        #expect(!s.isNotFound)
+    }
+
+    @Test func testIsNotFoundEmptySection() {
+        #expect(section().isNotFound)
+    }
+
+    @Test func testIsNotFoundNoteOnlyGroupDoesNotCountAsContent() {
+        let s = section(entries: [analysis("~/a/", exists: false)], groups: [group(items: [], note: "no instances")])
+        #expect(s.isNotFound)
+    }
+
     @Test func testFilteredSectionsMatchesPathsAndEntities() {
         let env = DevEnvironmentAnalysis(name: "Docker", entries: [analysis("~/.docker/buildx/", size: 10)])
         let groups = [group(items: [item("nginx", detail: "sha256:abc"), item("data")])]
