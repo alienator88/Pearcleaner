@@ -86,14 +86,9 @@ struct SpaceLensNode: Identifiable, Sendable {
         return node
     }
 
-    // Batch form of replacing(nodeID:with:) for level waves: one traversal swaps
-    // every expanded folder in the map and threads each delta up its own ancestor
-    // chain, so a wave with thousands of folders still costs one tree walk.
-    func replacing(_ replacements: [UUID: SpaceLensNode]) -> SpaceLensNode {
-        var changed = false
-        return replacing(replacements, changed: &changed)
-    }
-
+    // Recursive form of replacing(nodeID:with:): one traversal swaps a whole set
+    // of subtrees and threads each delta up its own ancestor chain, so a batch of
+    // refreshed folders still costs one tree walk.
     private func replacing(_ replacements: [UUID: SpaceLensNode], changed: inout Bool) -> SpaceLensNode {
         if let replacement = replacements[id] {
             changed = true

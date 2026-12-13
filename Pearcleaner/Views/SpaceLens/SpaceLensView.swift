@@ -29,8 +29,6 @@ final class SpaceLensViewModel: ObservableObject {
     // Live child scans (lazy drill-down, post-trash rescans). The indicator stays
     // on while any of them runs even though the main scan phase is already complete
     @Published private(set) var runningChildScanCount = 0
-    // Level the active scan is currently measuring (BFS depth); nil when idle
-    @Published private(set) var scanningLevel: Int?
 
     private let scanner = SpaceLensScanner()
     // Target staged but not running: picked while another scan measured, or
@@ -103,7 +101,6 @@ final class SpaceLensViewModel: ObservableObject {
         cancelRunningWork()
         let generation = UUID()
         scanGeneration = generation
-        scanningLevel = nil
         lastTarget = target
         lastTargetWasFullDisk = isFullDisk
         lastTargetUsedPrivilege = withPrivilege
@@ -137,23 +134,18 @@ final class SpaceLensViewModel: ObservableObject {
                 }
             }
 
-            let levelFinished: (Int) async -> Void = { level in
-                await MainActor.run {
-                    guard self.scanGeneration == generation else { return }
-                    self.scanningLevel = level
-                }
-            }
-
             var tree: SpaceLensNode?
             if withPrivilege {
                 tree = await self.scanner.privilegedScan(duPath: target.path, rootName: target.lastPathComponent, onPartialTree: partial)
             } else {
-                tree = await self.scanner.breadthFirstScan(target: target, isFullDisk: isFullDisk, maxDepth: maxDepth, onPartialTree: partial, onLevelFinished: levelFinished)
+                // The single-pass scan reports progress only through onPartialTree:
+                // levels no longer complete as separate waves, so a "Level X of Y"
+                // label would claim a moment that no longer exists.
+                tree = await self.scanner.scan(target: target, isFullDisk: isFullDisk, maxDepth: maxDepth, onPartialTree: partial)
             }
 
             await MainActor.run {
                 guard self.scanGeneration == generation else { return }
-                self.scanningLevel = nil
                 if let tree {
                     self.rootNode = tree
                     if case .scanning = self.phase {
@@ -616,11 +608,7 @@ struct SpaceLensView: View {
                 Text(String(localized: "Scanning \(path)"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
-                if let level = viewModel.scanningLevel {
-                    Text(String(localized: "Level \(level) of \(levels)"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                } else if let size = viewModel.rootNode?.size {
+                if let size = viewModel.rootNode?.size {
                     Text(String(localized: "Found \(formatBytes(size)) so far"))
                         .font(.system(size: 11))
                         .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
