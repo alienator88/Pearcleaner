@@ -15,7 +15,13 @@ concurrency:
 jobs:
   build:
     name: Build and attach DMG to latest release
-    runs-on: macos-26
+    # macos-26-intel instead of macos-26: on 2026-12-13 six dispatches on
+    # macos-26 sat queued 15m each with no runner assigned and were cancelled,
+    # while the intel pool was serving other jobs in this repo. A runs-on list
+    # is an AND of labels, not an either/or, so the pool has to be picked here.
+    # The build pins a universal arch itself (see below), so the Intel image
+    # produces the same artifact the Apple silicon image would.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +48,10 @@ jobs:
           # upstream build number (123 at the fork point) so a fork update
           # always sorts newer.
           CI_BUILD: ${{ github.run_number }}
+        # The arch is pinned instead of left to the runner: ONLY_ACTIVE_ARCH is YES
+        # in the project, so a build on an Intel image would ship an x86_64-only DMG
+        # and strand Apple silicon users. Every release so far is universal, and
+        # this keeps that true whichever pool serves the job.
         run: |
           APP_BUILD="$((1000 + CI_BUILD))"
           xcodebuild -project Pearcleaner.xcodeproj \
@@ -49,6 +59,7 @@ jobs:
             -configuration Release \
             -destination "generic/platform=macOS" \
             -derivedDataPath "$RUNNER_TEMP/derived" \
+            ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
             APP_BUILD="$APP_BUILD" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 
