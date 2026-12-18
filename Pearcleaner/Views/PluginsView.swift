@@ -26,6 +26,13 @@ enum PluginSortOption: String, CaseIterable {
         case .dateModified: return "clock"
         }
     }
+
+    var defaultDirection: SortDirection {
+        switch self {
+        case .name, .category: .ascending
+        case .size, .dateModified: .descending
+        }
+    }
 }
 
 struct PluginInfo: Identifiable, Hashable, Equatable {
@@ -72,6 +79,7 @@ struct PluginsView: View {
     @State private var lastRefreshDate: Date?
     @State private var searchText: String = ""
     @State private var sortOption: PluginSortOption = .name
+    @State private var sortDirection: SortDirection = .ascending
     @State private var selectedPlugins: Set<String> = []  // Changed to String since ID is now path
     @State private var selectedPluginPaths: [String] = []
     @State private var collapsedCategories: Set<String> = []
@@ -92,20 +100,25 @@ struct PluginsView: View {
 
         switch sortOption {
         case .name:
-            filteredList = filteredList.sorted { first, second in
+            filteredList = sortDirection.sorted(filteredList) { first, second in
                 return first.name.localizedCaseInsensitiveCompare(second.name) == .orderedAscending
             }
         case .category:
             filteredList = filteredList.sorted { first, second in
-                if first.category != second.category {
-                    return first.category.localizedCaseInsensitiveCompare(second.category) == .orderedAscending
+                let categoryOrder = first.category.localizedCaseInsensitiveCompare(second.category)
+                if categoryOrder != .orderedSame {
+                    return sortDirection.applied(to: categoryOrder == .orderedAscending)
                 }
                 return first.name.localizedCaseInsensitiveCompare(second.name) == .orderedAscending
             }
-        case .size:
-            filteredList = filteredList.sorted { ($0.size ?? 0) > ($1.size ?? 0) }
-        case .dateModified:
-            filteredList = filteredList.sorted { $0.dateModified > $1.dateModified }
+        case .size, .dateModified:
+            filteredList = sortDirection.sorted(filteredList) { first, second in
+                switch sortOption {
+                case .size: (first.size ?? 0) < (second.size ?? 0)
+                case .dateModified: first.dateModified < second.dateModified
+                case .name, .category: false
+                }
+            }
         }
 
         return filteredList
@@ -268,10 +281,13 @@ struct PluginsView: View {
         .padding(.horizontal, 20)
         .onAppear {
             // Start loading plugins immediately but non-blocking
-            if allPlugins.isEmpty {
+            if appState.pluginLastRefresh == nil {
                 Task {
                     await refreshPluginsAsync()
                 }
+            } else if !isLoading {
+                allPlugins = appState.pluginItems
+                lastRefreshDate = appState.pluginLastRefresh
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("PluginsViewShouldRefresh"))) { _ in
@@ -364,6 +380,11 @@ struct PluginsView: View {
                 .labelStyle(.titleAndIcon)
                 .menuIndicator(.hidden)
 
+                SortDirectionToggle(direction: $sortDirection)
+                    .onChange(of: sortOption) { newOption in
+                        sortDirection = newOption.defaultDirection
+                    }
+
                 Button {
                     refreshPlugins()
                 } label: {
@@ -399,6 +420,8 @@ struct PluginsView: View {
 
         await MainActor.run {
             self.lastRefreshDate = Date()
+            appState.pluginItems = self.allPlugins
+            appState.pluginLastRefresh = self.lastRefreshDate
             self.isLoading = false
             GlobalConsoleManager.shared.appendOutput("✓ Loaded \(allPlugins.count) plugins\n", source: CurrentPage.plugins.title)
         }
@@ -552,6 +575,7 @@ struct PluginsView: View {
                 allPlugins.removeAll { $0.id == plugin.id }
                 selectedPlugins.remove(plugin.id)
                 selectedPluginPaths.removeAll { $0 == plugin.path }
+                appState.pluginItems = allPlugins
             } else {
                 showCustomAlert(
                     title: "Deletion Failed",
@@ -596,6 +620,7 @@ struct PluginsView: View {
                     allPlugins.removeAll { deletedIds.contains($0.id) }
                     selectedPlugins.removeAll()
                     selectedPluginPaths.removeAll()
+                    appState.pluginItems = allPlugins
                 } else {
                     showCustomAlert(
                         title: "Deletion Failed",

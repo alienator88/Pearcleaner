@@ -19,6 +19,17 @@ struct FilesView: View {
     @AppStorage("settings.general.brew") private var brew: Bool = false
     //    @AppStorage("settings.general.selectedSort") var selectedSortAlpha: Bool = true
     @AppStorage("settings.general.selectedSort") var selectedSort: SortOptionList = .name
+    // Direction for the files list. Fresh installs stay identical to the old
+    // behavior: the default key (.name) is ascending, and onChange(of:
+    // selectedSort) snaps the direction to each new key's defaultDirection,
+    // which is the fixed order that key showed before toggles existed.
+    @AppStorage("settings.general.sortDirectionFiles") var sortDirection: SortDirection =
+        .ascending
+    // True once the user has flipped the toggle (or changed key, which also
+    // writes the key's default). Until then every launch snaps the direction
+    // to the key's defaultDirection, so the upgrade that installs the toggle
+    // keeps the exact order each key showed before.
+    @AppStorage("settings.general.sortDirectionFilesTouched") private var directionTouched = false
     @AppStorage("settings.interface.fileListViewMode") private var viewMode: FileListViewMode = .simple
     @AppStorage("settings.general.filesWarning") private var warning: Bool = false
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
@@ -126,6 +137,13 @@ struct FilesView: View {
             if showSidebarOnLoad {
                 infoSidebar = true
             }
+            // Upgrade installing the toggle must look exactly like before:
+            // until the user flips anything, the persisted direction yields
+            // to the key's defaultDirection. Once touched, the user's choice
+            // survives relaunches.
+            if !directionTouched {
+                sortDirection = selectedSort.defaultDirection
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("FileSearchViewShouldRefresh"))) { _ in
             // Refresh current app's files
@@ -169,12 +187,25 @@ struct FilesView: View {
                     if let currentIndex = allOptions.firstIndex(of: selectedSort) {
                         let nextIndex = (currentIndex + 1) % allOptions.count
                         selectedSort = allOptions[nextIndex]
+                        // New key, new natural order: every key has a fixed
+                        // direction it showed before toggles existed, and that
+                        // is the honest default (Zombie view does the same)
+                        sortDirection = selectedSort.defaultDirection
                         updateSortedFiles()
                     }
                 } label: {
                     Label(selectedSort.title, systemImage: selectedSort.systemImage)
                 }
                 .help("Sort by \(selectedSort.title). Click to cycle through options")
+
+                SortDirectionToggle(direction: $sortDirection)
+                    .onChange(of: sortDirection) { _ in
+                        // Direction writes count as touched: the user flipped
+                        // the toggle, or a key change wrote the key's default
+                        // (the onAppear snap would write it anyway).
+                        directionTouched = true
+                        updateSortedFiles()
+                    }
 
 
                 Button {
@@ -417,46 +448,79 @@ struct FilesView: View {
     }
 
     private func updateSortedFiles() {
-        let sortedFilesSize = appState.appInfo.fileSize.keys.sorted(by: {
-            appState.appInfo.fileSize[$0, default: 0] > appState.appInfo.fileSize[$1, default: 0]
-        })
-
-        let sortedFilesAlpha = appState.appInfo.fileSize.keys.sorted { firstURL, secondURL in
-            let isFirstPathApp = firstURL.pathExtension == "app"
-            let isSecondPathApp = secondURL.pathExtension == "app"
-            if isFirstPathApp, !isSecondPathApp {
-                return true
-            } else if !isFirstPathApp, isSecondPathApp {
-                return false
-            } else {
-                //                return firstURL.lastPathComponent.pearFormat() < secondURL.lastPathComponent.pearFormat()
-                return showLocalized(url: firstURL).localizedCaseInsensitiveCompare(
-                    showLocalized(url: secondURL)) == .orderedAscending
+        // Every comparator below is the ASCENDING form; sortDirection.sorted
+        // then decides which end the user sees, so the toggle is a pure
+        // reversal of the pre-toggle order (see SortOptionList.defaultDirection).
+        //
+        // App-bundle rows are pinned to the top for name/path on purpose:
+        // they are the row the user acts on, so burying them under hundreds
+        // of leftovers when sorting descending would hide the main action.
+        // Direction only reorders the rows inside each group.
+        let appPinnedSorted: (_ key: (URL) -> String) -> [URL] = { key in
+            let appRows = appState.appInfo.fileSize.keys.filter { $0.pathExtension == "app" }
+            let otherRows = appState.appInfo.fileSize.keys.filter { $0.pathExtension != "app" }
+            let appSorted = sortDirection.sorted(appRows) { firstURL, secondURL in
+                key(firstURL).localizedCaseInsensitiveCompare(key(secondURL)) == .orderedAscending
             }
+            let otherSorted = sortDirection.sorted(otherRows) { firstURL, secondURL in
+                key(firstURL).localizedCaseInsensitiveCompare(key(secondURL)) == .orderedAscending
+            }
+            return appSorted + otherSorted
         }
 
-        let sortedFilesByPath = appState.appInfo.fileSize.keys.sorted { firstURL, secondURL in
-            let isFirstPathApp = firstURL.pathExtension == "app"
-            let isSecondPathApp = secondURL.pathExtension == "app"
-            if isFirstPathApp, !isSecondPathApp {
-                return true
-            } else if !isFirstPathApp, isSecondPathApp {
-                return false
-            } else {
-                return firstURL.path.localizedCaseInsensitiveCompare(secondURL.path)
-                    == .orderedAscending
+        let sortedFilesAlpha = appPinnedSorted { showLocalized(url: $0) }
+        let sortedFilesByPath = appPinnedSorted { $0.path }
+
+        // Direction applies to the primary comparison only; size tiebreaks
+        // keep descending order in both directions.
+        let sortedFilesByScore = Array(appState.appInfo.fileSize.keys).sorted {
+            firstURL, secondURL in
+            let firstScore = appState.zombieFile.fileScore[firstURL] ?? 0
+            let secondScore = appState.zombieFile.fileScore[secondURL] ?? 0
+            if firstScore != secondScore { return sortDirection.applied(to: firstScore < secondScore) }
+            return appState.appInfo.fileSize[firstURL, default: 0]
+                > appState.appInfo.fileSize[secondURL, default: 0]
+        }
+
+        // Oldest files first; missing dates sort as newest so unknowns sink
+        // in both directions.
+        let sortedFilesByAge = Array(appState.appInfo.fileSize.keys).sorted {
+            firstURL, secondURL in
+            switch (fileAge(firstURL), fileAge(secondURL)) {
+            case let (firstDate?, secondDate?):
+                if firstDate != secondDate { return sortDirection.applied(to: firstDate < secondDate) }
+                return appState.appInfo.fileSize[firstURL, default: 0]
+                    > appState.appInfo.fileSize[secondURL, default: 0]
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default:
+                return appState.appInfo.fileSize[firstURL, default: 0]
+                    > appState.appInfo.fileSize[secondURL, default: 0]
             }
         }
 
         switch selectedSort {
         case .size:
-            sortedFiles = sortedFilesSize
+            sortedFiles = sortDirection.sorted(Array(appState.appInfo.fileSize.keys)) {
+                appState.appInfo.fileSize[$0, default: 0] < appState.appInfo.fileSize[$1, default: 0]
+            }
+        case .age:
+            sortedFiles = sortedFilesByAge
         case .name:
             sortedFiles = sortedFilesAlpha
         case .path:
             sortedFiles = sortedFilesByPath
+        case .score:
+            sortedFiles = sortedFilesByScore
         }
         //        sortedFiles = selectedSortAlpha ? sortedFilesAlpha : sortedFilesSize
+    }
+
+    /// Modification date ranks stale leftovers; falls back to creation date
+    /// when the file has never been written after creation.
+    private func fileAge(_ url: URL) -> Date? {
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey])
+        return values?.contentModificationDate ?? values?.creationDate
     }
 
     private func removeZombieAssociations() {

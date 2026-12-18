@@ -390,6 +390,7 @@ struct MaintenanceSection: View {
             DoctorOutputSheet(output: doctorOutput, isPresented: $showDoctorSheet)
         }
         .onAppear {
+            guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
             runAllChecks()
         }
         .onChange(of: brewManager.maintenanceRefreshTrigger) { _ in

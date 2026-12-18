@@ -24,6 +24,12 @@ enum PackageSortOption: String, CaseIterable {
         case .installer: return "app.badge"
         }
     }
+
+    /// Every key was A-to-Z before the direction toggle existed, so the
+    /// toggle default keeps the pre-toggle order for all three.
+    var defaultDirection: SortDirection {
+        .ascending
+    }
 }
 
 struct PackageInfo: Identifiable, Hashable, Equatable {
@@ -71,6 +77,9 @@ struct PackageView: View {
     @State private var searchText: String = ""
     @State private var expandedPackages: Set<String> = []
     @State private var sortOption: PackageSortOption = .packageName
+    // Key change resets it to the key's defaultDirection (today's order),
+    // so a fresh key selection never looks shuffled by a stale direction.
+    @State private var sortDirection: SortDirection = .ascending
     @AppStorage("settings.interface.scrollIndicators") private var scrollIndicators: Bool = false
 
     // Uninstall sheet state
@@ -90,18 +99,20 @@ struct PackageView: View {
             }
         }
 
+        // .installer applies the direction to the primary comparison
+        // only; empty installer names stay pinned to the end regardless of
+        // direction, and the displayName tiebreak keeps its order.
         switch sortOption {
         case .packageName:
-            packages = packages.sorted { first, second in
+            packages = sortDirection.sorted(packages) { first, second in
                 return first.displayName.localizedCaseInsensitiveCompare(second.displayName) == .orderedAscending
             }
         case .packageId:
-            packages = packages.sorted { first, second in
+            packages = sortDirection.sorted(packages) { first, second in
                 return first.packageId.localizedCaseInsensitiveCompare(second.packageId) == .orderedAscending
             }
         case .installer:
             packages = packages.sorted { first, second in
-                // Handle empty installer names by putting them at the end
                 if first.installProcessName.isEmpty && second.installProcessName.isEmpty {
                     return first.displayName.localizedCaseInsensitiveCompare(second.displayName) == .orderedAscending
                 } else if first.installProcessName.isEmpty {
@@ -109,7 +120,8 @@ struct PackageView: View {
                 } else if second.installProcessName.isEmpty {
                     return true
                 } else {
-                    return first.installProcessName.localizedCaseInsensitiveCompare(second.installProcessName) == .orderedAscending
+                    return sortDirection.applied(to:
+                        first.installProcessName.localizedCaseInsensitiveCompare(second.installProcessName) == .orderedAscending)
                 }
             }
         }
@@ -227,8 +239,12 @@ struct PackageView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding([.horizontal], 20)
         .onAppear {
-            if packages.isEmpty {
+            if appState.packageLastRefresh == nil {
                 refreshPackages()
+            } else if !isLoading {
+                packages = appState.packageItems
+                packageIds = packages.map(\.packageId)
+                lastRefreshDate = appState.packageLastRefresh
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("PackagesViewShouldRefresh"))) { _ in
@@ -274,6 +290,11 @@ struct PackageView: View {
                 }
                 .labelStyle(.titleAndIcon)
                 .menuIndicator(.hidden)
+
+                SortDirectionToggle(direction: $sortDirection)
+                    .onChange(of: sortOption) { newOption in
+                        sortDirection = newOption.defaultDirection
+                    }
 
                 Button {
                     refreshPackages()
@@ -360,6 +381,8 @@ struct PackageView: View {
                 self.packages = loadedPackages
                 self.packageIds = loadedPackages.map { $0.packageId }
                 self.lastRefreshDate = Date()
+                appState.packageItems = self.packages
+                appState.packageLastRefresh = self.lastRefreshDate
                 self.isLoading = false
                 GlobalConsoleManager.shared.appendOutput("✓ Loaded \(loadedPackages.count) packages\n", source: CurrentPage.packages.title)
             }
@@ -457,6 +480,7 @@ struct PackageView: View {
                 // Remove the package from the local array
                 packages.removeAll { $0.packageId == package.packageId }
                 packageIds.removeAll { $0 == package.packageId }
+                appState.packageItems = packages
 
                 // Also remove from expanded packages if it was expanded
                 expandedPackages.remove(package.packageId)
@@ -624,6 +648,7 @@ struct PackageView: View {
                 // Remove the package from the local array
                 packages.removeAll { $0.packageId == package.packageId }
                 packageIds.removeAll { $0 == package.packageId }
+                appState.packageItems = packages
 
                 // Also remove from expanded packages if it was expanded
                 expandedPackages.remove(package.packageId)

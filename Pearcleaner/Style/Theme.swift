@@ -37,8 +37,20 @@ class ThemeManager: ObservableObject {
 
 struct ThemeColors {
     static func shared(for colorScheme: ColorScheme) -> ThemeColors {
-        ThemeColors(colorScheme: colorScheme)
+        // Every row body calls this several times per render; the cache avoids
+        // re-parsing the hex palette on each access
+        let custom = colorScheme == .dark ? ThemeManager.shared.customDarkColorsString : ThemeManager.shared.customLightColorsString
+        let key = (colorScheme == .dark ? "d" : "l") + custom
+        if let cached = cacheLock.withLock({ cache[key] }) {
+            return cached
+        }
+        let fresh = ThemeColors(colorScheme: colorScheme)
+        cacheLock.withLock { cache[key] = fresh }
+        return fresh
     }
+
+    private static let cacheLock = NSLock()
+    private static var cache: [String: ThemeColors] = [:]
 
     private let colorScheme: ColorScheme
     private var isDark: Bool { colorScheme == .dark }
@@ -62,17 +74,26 @@ struct ThemeColors {
     
     // MARK: - Custom Color Loading (now uses ThemeManager)
     private var currentColors: [String] {
+        Self.resolvePalette(colorScheme: colorScheme)
+    }
+
+    private let palette: [Color]
+
+    init(colorScheme: ColorScheme) {
+        self.colorScheme = colorScheme
+        self.palette = Self.resolvePalette(colorScheme: colorScheme).map(Color.init(hex:))
+    }
+
+    // palette strings resolved without touching the stored Color cache
+    private static func resolvePalette(colorScheme: ColorScheme) -> [String] {
         let themeManager = ThemeManager.shared
+        let isDark = colorScheme == .dark
         let customString = isDark ? themeManager.customDarkColorsString : themeManager.customLightColorsString
-        let defaultColors = isDark ? Self.defaultDarkColors : Self.defaultLightColors
-        
+        let defaultColors = isDark ? defaultDarkColors : defaultLightColors
         if customString.isEmpty {
             return defaultColors
         }
-        
         let customColors = customString.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        
-        // Ensure we have exactly 5 colors, fall back to defaults for missing ones
         var colors: [String] = []
         for i in 0..<5 {
             if i < customColors.count && !customColors[i].isEmpty {
@@ -86,27 +107,27 @@ struct ThemeColors {
 
     // Main window background (overall background of the app)
     var primaryBG: Color {
-        Color(hex: currentColors[0])
+        palette[0]
     }
 
     // Sidebar or secondary panel background
     var secondaryBG: Color {
-        Color(hex: currentColors[1])
+        palette[1]
     }
 
     // Main text color (titles, app names)
     var primaryText: Color {
-        Color(hex: currentColors[2])
+        palette[2]
     }
 
     // Secondary text (dates, file sizes, subtle info)
     var secondaryText: Color {
-        Color(hex: currentColors[3])
+        palette[3]
     }
 
     // Primary accent (e.g. branding highlight, app icon pink)
     var accent: Color {
-        Color(hex: currentColors[4])
+        palette[4]
     }
     
     // MARK: - Static Methods for Theme Management (now use ThemeManager)

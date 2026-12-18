@@ -106,7 +106,10 @@ class FileSearchEngine {
         onBatchFound: @escaping ([FileSearchResult]) -> Void
     ) async {
         var batch: [FileSearchResult] = []
-        let batchSize = 1  // Update UI as soon as first result is found for immediate feedback
+        // Batch UI updates to cut MainActor hops on large scans. The first match
+        // still flushes immediately so feedback stays instant.
+        var firstMatchFlushed = false
+        let batchSize = 64
 
         // Pre-specify resource keys for better performance
         let resourceKeys: [URLResourceKey] = [
@@ -124,9 +127,13 @@ class FileSearchEngine {
             if isMacOSRootStructure(rootPath) {
                 // Prioritize Users folder first for faster results
                 let usersPath = (rootPath as NSString).appendingPathComponent("Users")
-                await searchFolder(usersPath, resourceKeys: resourceKeys, includeHiddenFiles: includeHiddenFiles, filters: filters, batch: &batch, batchSize: batchSize, onBatchFound: onBatchFound)
+                await searchFolder(usersPath, resourceKeys: resourceKeys, includeHiddenFiles: includeHiddenFiles, filters: filters, batch: &batch, batchSize: batchSize, firstMatchFlushed: &firstMatchFlushed, onBatchFound: onBatchFound)
 
-                if shouldStop { return }
+                if shouldStop {
+                    // Do not drop matches already collected when the user stops.
+                    if !batch.isEmpty { await flushBatch(&batch, onBatchFound: onBatchFound) }
+                    return
+                }
 
                 // Then search other top-level directories
                 do {
@@ -140,14 +147,14 @@ class FileSearchEngine {
                         // Skip system folders if enabled
                         if excludeSystemFolders && shouldExcludeSystemPath(topLevelURL.path) { continue }
 
-                        await searchFolder(topLevelURL.path, resourceKeys: resourceKeys, includeHiddenFiles: includeHiddenFiles, filters: filters, batch: &batch, batchSize: batchSize, onBatchFound: onBatchFound)
+                        await searchFolder(topLevelURL.path, resourceKeys: resourceKeys, includeHiddenFiles: includeHiddenFiles, filters: filters, batch: &batch, batchSize: batchSize, firstMatchFlushed: &firstMatchFlushed, onBatchFound: onBatchFound)
                     }
                 } catch {
                     // Silently skip directories that don't exist or can't be read
                 }
             } else {
                 // For non-macOS-root paths, use standard enumerator
-                await searchFolder(rootPath, resourceKeys: resourceKeys, includeHiddenFiles: includeHiddenFiles, filters: filters, batch: &batch, batchSize: batchSize, onBatchFound: onBatchFound)
+                await searchFolder(rootPath, resourceKeys: resourceKeys, includeHiddenFiles: includeHiddenFiles, filters: filters, batch: &batch, batchSize: batchSize, firstMatchFlushed: &firstMatchFlushed, onBatchFound: onBatchFound)
             }
         } else {
             // Single-level search
@@ -171,7 +178,9 @@ class FileSearchEngine {
                     if let result = await processItem(url: fileURL, filters: filters) {
                         batch.append(result)
 
-                        if batch.count >= batchSize {
+                        // Flush the first match immediately, then only when the batch fills
+                        if batch.count >= (firstMatchFlushed ? batchSize : 1) {
+                            firstMatchFlushed = true
                             await flushBatch(&batch, onBatchFound: onBatchFound)
                         }
                     }
@@ -194,6 +203,7 @@ class FileSearchEngine {
         filters: [FilterType],
         batch: inout [FileSearchResult],
         batchSize: Int,
+        firstMatchFlushed: inout Bool,
         onBatchFound: @escaping ([FileSearchResult]) -> Void
     ) async {
         guard let enumerator = fileManager.enumerator(
@@ -215,8 +225,9 @@ class FileSearchEngine {
             if let result = await processItem(url: fileURL, filters: filters) {
                 batch.append(result)
 
-                // Flush batch when it reaches batch size
-                if batch.count >= batchSize {
+                // Flush the first match immediately, then only when the batch fills
+                if batch.count >= (firstMatchFlushed ? batchSize : 1) {
+                    firstMatchFlushed = true
                     await flushBatch(&batch, onBatchFound: onBatchFound)
                 }
             }

@@ -589,13 +589,14 @@ struct TahoeToolbarItem<Content: View>: ToolbarContent {
     var id: String? = nil
     var placement: ToolbarItemPlacement = .automatic
     var isGroup: Bool = false
+    var hidesSharedBackground: Bool = true
     @ViewBuilder let content: () -> Content
 
     var body: some ToolbarContent {
         if isGroup {
             if #available(macOS 26.0, *) {
                 ToolbarItemGroup(placement: placement) { content() }
-                    .sharedBackgroundVisibility(.hidden)
+                    .sharedBackgroundVisibility(hidesSharedBackground ? .hidden : .visible)
             } else {
                 ToolbarItemGroup(placement: placement) { content() }
             }
@@ -603,10 +604,10 @@ struct TahoeToolbarItem<Content: View>: ToolbarContent {
             if #available(macOS 26.0, *) {
                 if let id {
                     ToolbarItem(id: id, placement: placement) { content() }
-                        .sharedBackgroundVisibility(.hidden)
+                        .sharedBackgroundVisibility(hidesSharedBackground ? .hidden : .visible)
                 } else {
                     ToolbarItem(placement: placement) { content() }
-                        .sharedBackgroundVisibility(.hidden)
+                        .sharedBackgroundVisibility(hidesSharedBackground ? .hidden : .visible)
                 }
             } else {
                 if let id {
@@ -648,8 +649,14 @@ struct ifGlassAvailableMain: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content
-                .glassEffect(glassEffect == "Regular" ? .regular : .clear, in: .rect(cornerRadius: 20))
+            if glassEffect == "Regular" {
+                content
+                    .glassEffect(.regular, in: .rect(cornerRadius: 20))
+            } else {
+                content
+                    .background(GlassEffect(material: .sidebar, blendingMode: .behindWindow))
+                    .clipShape(RoundedRectangle(cornerRadius: 20))
+            }
         }
         else {
             content
@@ -676,14 +683,23 @@ struct ifGlassAvailableSidebar: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content
-                .background(.ultraThinMaterial.opacity(glassEffect == "Regular" ? 0 : 0.7))
-                .glassEffect(glassEffect == "Regular" ? .regular : .clear, in: .rect(cornerRadius: 20))
-                .clipShape(RoundedRectangle(cornerRadius: 20))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 20)
-                        .strokeBorder(ThemeColors.shared(for: colorScheme).primaryText.opacity(0.2), lineWidth: colorScheme == .light ? 1 : 0)
-                }
+            if glassEffect == "Regular" {
+                content
+                    .glassEffect(.regular, in: .rect(cornerRadius: 20))
+                    .clipShape(RoundedRectangle(cornerRadius: 20))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 20)
+                            .strokeBorder(ThemeColors.shared(for: colorScheme).primaryText.opacity(0.2), lineWidth: colorScheme == .light ? 1 : 0)
+                    }
+            } else {
+                content
+                    .background(GlassEffect(material: .sidebar, blendingMode: .behindWindow))
+                    .clipShape(RoundedRectangle(cornerRadius: 20))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 20)
+                            .strokeBorder(ThemeColors.shared(for: colorScheme).primaryText.opacity(0.2), lineWidth: colorScheme == .light ? 1 : 0)
+                    }
+            }
         }
         else {
             content
@@ -700,6 +716,24 @@ struct ifGlassAvailableSidebar: ViewModifier {
 extension View {
     func ifGlassSidebar() -> some View {
         self.modifier(ifGlassAvailableSidebar())
+    }
+}
+
+/// Wraps content in a GlassEffectContainer on macOS 26+ so sibling
+/// glassEffect shapes sample together and can morph/blend correctly.
+/// On earlier systems the content renders unchanged.
+struct TahoeGlassContainer<Content: View>: View {
+    var spacing: CGFloat = 20.0
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
     }
 }
 
@@ -765,6 +799,10 @@ struct SimpleSearchStyleSidebar: TextFieldStyle {
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
     @AppStorage("settings.general.selectedSortAppsList") var selectedSortOption: SortOption =
         .alphabetical
+    // Same UserDefaults key as AppSearchView.sortDirection, so the toggle here
+    // and the comparator there stay in lockstep without extra plumbing.
+    @AppStorage("settings.general.sortDirectionAppsList") private var sortDirection: SortDirection =
+        .ascending
     @AppStorage("settings.interface.multiSelect") private var multiSelect: Bool = false
     @AppStorage("settings.general.sidebarWidth") private var sidebarWidth: Double = 265
 
@@ -858,6 +896,11 @@ struct SimpleSearchStyleSidebar: TextFieldStyle {
                 .menuStyle(BorderlessButtonMenuStyle())
                 .menuIndicator(.hidden)
                 .frame(width: 16)
+
+                if menu {
+                    SortDirectionToggle(direction: $sortDirection)
+                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                }
             }
 
 
@@ -995,11 +1038,23 @@ extension View {
 // MARK: - Collapsible GroupBox Style
 
 struct CollapsibleGroupBoxStyle: GroupBoxStyle {
+
+    /// Optional header checkbox: select-all control for the section's
+    /// rows. Separate from the collapse button so both stay keyboard-
+    /// reachable.
+    struct Selection {
+        let isSelected: Bool
+        let isIndeterminate: Bool
+        let help: String
+        let onToggle: () -> Void
+    }
+
     let icon: String?
     let title: String
     let count: Int
     let isCollapsed: Bool
     let isLoading: Bool
+    let selection: Selection?
     let onToggle: () -> Void
     @AppStorage("settings.interface.animationEnabled") private var animationEnabled: Bool = true
     @Environment(\.colorScheme) var colorScheme
@@ -1010,6 +1065,7 @@ struct CollapsibleGroupBoxStyle: GroupBoxStyle {
         count: Int,
         isCollapsed: Bool,
         isLoading: Bool = false,
+        selection: Selection? = nil,
         onToggle: @escaping () -> Void
     ) {
         self.icon = icon
@@ -1017,47 +1073,61 @@ struct CollapsibleGroupBoxStyle: GroupBoxStyle {
         self.count = count
         self.isCollapsed = isCollapsed
         self.isLoading = isLoading
+        self.selection = selection
         self.onToggle = onToggle
     }
 
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(action: {
-                withAnimation(.easeInOut(duration: animationEnabled ? 0.3 : 0)) {
-                    onToggle()
-                }
-            }) {
-                HStack {
-                    Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                        .font(.caption)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                        .frame(width: 10)
-
-                    if let icon = icon {
-                        Image(systemName: icon)
-                            .font(.headline)
-                            .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
-                            .frame(width: 20)
+            HStack {
+                if let selection = selection {
+                    Button(action: selection.onToggle) {
+                        Image(systemName: selection.isSelected ? "checkmark.circle.fill" : (selection.isIndeterminate ? "minus.circle.fill" : "circle"))
+                            .foregroundStyle(selection.isSelected || selection.isIndeterminate ? .blue : ThemeColors.shared(for: colorScheme).secondaryText)
+                            .font(.title3)
                     }
+                    .buttonStyle(.plain)
+                    .help(selection.help)
+                    .accessibilityLabel(selection.help)
+                }
 
-                    Text(title)
-                        .font(.headline)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
-
-                    if isLoading {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Text(verbatim: "(\(count))")
+                Button(action: {
+                    withAnimation(.easeInOut(duration: animationEnabled ? 0.3 : 0)) {
+                        onToggle()
+                    }
+                }) {
+                    HStack {
+                        Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                             .font(.caption)
                             .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
-                    }
+                            .frame(width: 10)
 
-                    Spacer()
+                        if let icon = icon {
+                            Image(systemName: icon)
+                                .font(.headline)
+                                .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
+                                .frame(width: 20)
+                        }
+
+                        Text(title)
+                            .font(.headline)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(ThemeColors.shared(for: colorScheme).primaryText)
+
+                        if isLoading {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Text(verbatim: "(\(count))")
+                                .font(.caption)
+                                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                        }
+
+                        Spacer()
+                    }
                 }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
             configuration.content
         }
@@ -1073,6 +1143,7 @@ extension GroupBoxStyle where Self == CollapsibleGroupBoxStyle {
         count: Int,
         isCollapsed: Bool,
         isLoading: Bool = false,
+        selection: CollapsibleGroupBoxStyle.Selection? = nil,
         onToggle: @escaping () -> Void
     ) -> CollapsibleGroupBoxStyle {
         CollapsibleGroupBoxStyle(
@@ -1081,7 +1152,50 @@ extension GroupBoxStyle where Self == CollapsibleGroupBoxStyle {
             count: count,
             isCollapsed: isCollapsed,
             isLoading: isLoading,
+            selection: selection,
             onToggle: onToggle
         )
+    }
+}
+
+extension View {
+    /// .glass on macOS 26+, .bordered earlier.
+    @ViewBuilder
+    func adaptiveGlassButton() -> some View {
+        if #available(macOS 26.0, *) {
+            self.buttonStyle(.glass)
+        } else {
+            self.buttonStyle(.bordered)
+        }
+    }
+
+    /// .glassProminent on macOS 26+, .borderedProminent earlier.
+    @ViewBuilder
+    func adaptiveGlassProminentButton() -> some View {
+        if #available(macOS 26.0, *) {
+            self.buttonStyle(.glassProminent)
+        } else {
+            self.buttonStyle(.borderedProminent)
+        }
+    }
+
+    /// .glassProminent on macOS 26+ while preserving a custom legacy style earlier.
+    @ViewBuilder
+    func adaptiveGlassProminentButton<LegacyStyle: ButtonStyle>(fallback legacyStyle: LegacyStyle) -> some View {
+        if #available(macOS 26.0, *) {
+            self.buttonStyle(.glassProminent)
+        } else {
+            self.buttonStyle(legacyStyle)
+        }
+    }
+
+    /// Soft scroll-edge blur on macOS 26+; no-op earlier.
+    @ViewBuilder
+    func tahoeSoftScrollEdge() -> some View {
+        if #available(macOS 26.0, *) {
+            self.scrollEdgeEffectStyle(.soft, for: .all)
+        } else {
+            self
+        }
     }
 }

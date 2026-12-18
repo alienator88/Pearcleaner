@@ -53,6 +53,18 @@ class PermissionManagerLocal: ObservableObject {
         }
     }
 
+    func openSettingsForPermission(_ permission: PermissionType) {
+        let urlString: String
+        switch permission {
+        case .fullDiskAccess:
+            urlString = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+        }
+
+        if let url = URL(string: urlString) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     /// Check Full Disk Access permission with retry logic
     /// Uses higher priority QoS and faster syscall for better reliability
     private func checkFullDiskAccess(completion: @escaping (Bool) -> Void) {
@@ -142,7 +154,7 @@ struct PermissionsSheetView: View {
 
                         // View button
                         Button {
-                            openSettingsForPermission(permission)
+                            permissionManager.openSettingsForPermission(permission)
                         } label: {
                             Text(LocalizedStringKey("View"))
                                 .foregroundStyle(ThemeColors.shared(for: colorScheme).accent)
@@ -180,18 +192,5 @@ struct PermissionsSheetView: View {
         case .fullDiskAccess:
             return "Full Disk Access".localized()
         }
-    }
-
-    func openSettingsForPermission(_ permission: PermissionManagerLocal.PermissionType) {
-        let urlString: String
-        switch permission {
-        case .fullDiskAccess:
-            urlString = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
-        }
-
-        if let url = URL(string: urlString) {
-            NSWorkspace.shared.open(url)
-        }
-
     }
 }
