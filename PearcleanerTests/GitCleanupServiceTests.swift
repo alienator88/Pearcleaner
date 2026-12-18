@@ -172,27 +172,36 @@ final class GitCleanupServiceTests {
         let repo = try makeFixtureRepo()
         try addMergedBranch(to: repo, name: "merged")
         try addUnmergedBranch(to: repo, name: "unmerged")
+        try addMergedBranch(to: repo, name: "master")
         try addWorktree(to: repo, name: "wt-co", branch: "checked-out")
 
         let entries = try await service.loadBranches(repo: repoInfo(repo))
-        #expect(entries.count == 4)
+        #expect(entries.count == 5)
         let main = entries.first { $0.name == "main" }!
         #expect(main.isDefault)
         #expect(main.checkedOutInWorktree)
         #expect(!main.isDeletable)
+        #expect(!main.isSelectableForCleanup(unmergedUnlocked: true))
         let merged = entries.first { $0.name == "merged" }!
         #expect(merged.isMergedIntoDefault)
         #expect(merged.isDeletable)
+        #expect(merged.isSelectableForCleanup(unmergedUnlocked: false))
         #expect(merged.aheadOfDefault == 0)
         #expect(merged.behindDefault == 0)
         let unmerged = entries.first { $0.name == "unmerged" }!
         #expect(!unmerged.isMergedIntoDefault)
         #expect(!unmerged.isDeletable)
+        #expect(!unmerged.isSelectableForCleanup(unmergedUnlocked: false))
+        #expect(unmerged.isSelectableForCleanup(unmergedUnlocked: true))
         #expect(unmerged.aheadOfDefault > 0)
+        let master = entries.first { $0.name == "master" }!
+        #expect(!master.isDefault)
+        #expect(!master.isSelectableForCleanup(unmergedUnlocked: true))
         let co = entries.first { $0.name == "checked-out" }!
         #expect(co.checkedOutInWorktree)
         #expect(co.isMergedIntoDefault) // no new commits, so merged, but still protected
         #expect(!co.isDeletable)
+        #expect(co.isSelectableForCleanup(unmergedUnlocked: false))
     }
 
     // MARK: - removeWorktree

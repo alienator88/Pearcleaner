@@ -64,6 +64,11 @@ struct BranchEntry: Identifiable, Hashable {
         if isDefault || checkedOutInWorktree { return false }
         return isMergedIntoDefault || mergedViaSquash || unmergedUnlocked
     }
+
+    func isSelectableForCleanup(unmergedUnlocked: Bool) -> Bool {
+        guard !isDefault, !["main", "master"].contains(name.lowercased()) else { return false }
+        return isMergedIntoDefault || mergedViaSquash || unmergedUnlocked
+    }
 }
 
 // Sort order for the branch list in the Git Cleanup view. Lives here so the
