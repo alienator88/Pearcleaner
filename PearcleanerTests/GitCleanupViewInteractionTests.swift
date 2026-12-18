@@ -147,25 +147,25 @@ final class GitCleanupViewInteractionTests: XCTestCase {
         XCTAssertEqual(calls.first?.depth, 4)
     }
 
-    func testSelectAllBranchesUnlocksUnmergedAndProtectsMainAndMaster() throws {
+    func testSelectAllBranchesExcludesMainMasterAndUnmergedBranchesByDefault() throws {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("gitcleanup-branches-\(UUID().uuidString)", isDirectory: true)
         let repoID = folder.path
         let branches = [
             makeBranch(repoID: repoID, name: "main", isDefault: true, merged: true),
             makeBranch(repoID: repoID, name: "master", merged: true),
+            makeBranch(repoID: repoID, name: "feature/merged", merged: true),
             makeBranch(repoID: repoID, name: "feature/unmerged", merged: false)
         ]
         let worktrees = [makeWorktree(repoID: repoID, name: "main", branch: "main", isMain: true)]
         let (engine, _) = makeEngine(mock: GitCleanupViewMockService(worktrees: worktrees, branches: branches))
         hostCleanupView(engine: engine, folder: folder)
 
-        XCTAssertTrue(try harness.press(containing: "Allow deleting unmerged branches"))
         XCTAssertTrue(try harness.press(containing: "Select all branches in this repo"))
         XCTAssertTrue(try harness.waitForElement(containing: "Delete 1 Branches…"))
         XCTAssertTrue(try harness.pressExactRole("AXButton", label: "Delete 1 Branches…"))
-        XCTAssertTrue(try harness.waitForElement(containing: "1 of them are not merged anywhere"))
-        XCTAssertTrue(try harness.elementExists(containing: "permanently"))
+        XCTAssertTrue(try harness.waitForElement(containing: "All selected branches are fully merged"))
+        XCTAssertTrue(try harness.elementExists(containing: "Branches: feature/merged"))
         XCTAssertTrue(try harness.press(containing: "Cancel"))
     }
 
