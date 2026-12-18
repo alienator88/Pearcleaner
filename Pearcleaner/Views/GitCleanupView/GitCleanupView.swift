@@ -104,11 +104,18 @@ struct GitCleanupView: View {
                     sortMenu
                 }
                 if !engine.repos.isEmpty {
-                    Toggle(String(localized: "Allow deleting unmerged branches"), isOn: $allowUnmergedDelete)
+                    Toggle(isOn: $allowUnmergedDelete) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(String(localized: "Allow deleting unmerged branches"))
+                            Text(String(localized: "Unlocks unmerged branches for selection"))
+                                .font(.caption2)
+                                .foregroundStyle(ThemeColors.shared(for: colorScheme).secondaryText)
+                        }
+                    }
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .disabled(engine.isOperating)
-                        .help(String(localized: "Unlocks branches not merged into the default branch. Their commits are lost permanently when deleted."))
+                        .help(String(localized: "When enabled, unmerged branches can be selected. Deleting them may permanently lose commits that exist nowhere else. The delete confirmation lists affected branches."))
                 }
                 Menu {
                     ForEach(1...6, id: \.self) { level in
@@ -253,7 +260,7 @@ struct GitCleanupView: View {
     }
 
     private func isBranchSelectable(_ entry: BranchEntry) -> Bool {
-        !entry.isDefault && (entry.isMergedIntoDefault || entry.mergedViaSquash || allowUnmergedDelete)
+        entry.isSelectableForCleanup(unmergedUnlocked: allowUnmergedDelete)
     }
 
     private func pairedWorktreeID(for branch: BranchEntry) -> String? {
@@ -408,6 +415,10 @@ struct GitCleanupView: View {
         let mainBranch = wts.first { $0.isMainWorktree }?.branch
         let brs = branchSort.sorted(engine.branches(for: repo).filter { branchFilter.matches($0) }, checkoutBranch: mainBranch, direction: sortDirection)
         let collapsed = collapsedRepos.contains(repo.id)
+        let removableWorktrees = wts.filter { $0.isRemovable }
+        let allWorktreesSelected = !removableWorktrees.isEmpty && removableWorktrees.allSatisfy { selectedWorktreeIDs.contains($0.id) }
+        let selectableBranches = engine.branches(for: repo).filter { isBranchSelectable($0) }
+        let allBranchesSelected = !selectableBranches.isEmpty && selectableBranches.allSatisfy { selectedBranchIDs.contains($0.id) }
         // branch name -> paired removable worktree id, built once per section
         // instead of scanning the worktree list for every branch row render
         let pairedIDs: [String: String] = Dictionary(
@@ -457,16 +468,36 @@ struct GitCleanupView: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Button(String(localized: "Select all worktrees in this repo")) {
-                    let removable = wts.filter { $0.isRemovable }
-                    if removable.allSatisfy({ selectedWorktreeIDs.contains($0.id) }) {
-                        removable.forEach { selectedWorktreeIDs.remove($0.id) }
+                Button {
+                    if allWorktreesSelected {
+                        removableWorktrees.forEach { selectedWorktreeIDs.remove($0.id) }
                     } else {
-                        removable.forEach { selectedWorktreeIDs.insert($0.id) }
+                        removableWorktrees.forEach { selectedWorktreeIDs.insert($0.id) }
                     }
+                } label: {
+                    Image(systemName: allWorktreesSelected ? "checkmark.square.fill" : "square.stack.3d.up")
                 }
-                .font(.caption)
-                .disabled(wts.filter { $0.isRemovable }.isEmpty)
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: allWorktreesSelected ? "Deselect all worktrees in this repo" : "Select all worktrees in this repo"))
+                .accessibilityValue(String(localized: allWorktreesSelected ? "All removable worktrees selected" : "Not all removable worktrees selected"))
+                .help(String(localized: allWorktreesSelected ? "Deselect all worktrees in this repo" : "Select all worktrees in this repo"))
+                .disabled(removableWorktrees.isEmpty || engine.isOperating)
+                Button {
+                    if allBranchesSelected {
+                        for branch in selectableBranches where selectedBranchIDs.contains(branch.id) {
+                            toggleBranch(branch)
+                        }
+                    } else {
+                        selectableBranches.forEach { selectBranchWithPair($0) }
+                    }
+                } label: {
+                    Image(systemName: allBranchesSelected ? "checkmark.square.fill" : "arrow.triangle.branch")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: allBranchesSelected ? "Deselect all branches in this repo" : "Select all branches in this repo"))
+                .accessibilityValue(String(localized: allBranchesSelected ? "All selectable branches selected" : "Not all selectable branches selected"))
+                .help(String(localized: allBranchesSelected ? "Deselect all selectable branches in this repo" : "Select all selectable branches in this repo, except main and master. Worktrees checked out on selected branches are selected too."))
+                .disabled(selectableBranches.isEmpty || engine.isOperating)
             }
             .contextMenu { repoContextMenu(repo, mainWorktree: wts.first { $0.isMainWorktree }) }
             .padding(.horizontal, 12)
@@ -1139,4 +1170,3 @@ struct BranchRow: View {
         .padding()
     }
 }
-
