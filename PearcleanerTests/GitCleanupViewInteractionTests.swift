@@ -14,6 +14,13 @@ import SwiftUI
 final class GitCleanupViewMockService: GitCleanupServicing, @unchecked Sendable {
     private let lock = NSLock()
     private var scans: [(folder: URL, depth: Int)] = []
+    private let fixtureWorktrees: [WorktreeEntry]
+    private let fixtureBranches: [BranchEntry]
+
+    init(worktrees: [WorktreeEntry] = [], branches: [BranchEntry] = []) {
+        fixtureWorktrees = worktrees
+        fixtureBranches = branches
+    }
 
     // NSLock methods are NS_SWIFT_UNAVAILABLE_FROM_ASYNC on the CLT SDK, so
     // the async call site routes through this synchronous helper
@@ -34,8 +41,12 @@ final class GitCleanupViewMockService: GitCleanupServicing, @unchecked Sendable 
         ]
     }
 
-    func loadWorktrees(repo: GitRepoInfo) async throws -> [WorktreeEntry] { [] }
-    func loadBranches(repo: GitRepoInfo) async throws -> [BranchEntry] { [] }
+    func loadWorktrees(repo: GitRepoInfo) async throws -> [WorktreeEntry] {
+        fixtureWorktrees.filter { $0.repoID == repo.id }
+    }
+    func loadBranches(repo: GitRepoInfo) async throws -> [BranchEntry] {
+        fixtureBranches.filter { $0.repoID == repo.id }
+    }
     func removeWorktree(_ entry: WorktreeEntry, force: Bool) async throws {}
     func deleteBranch(_ entry: BranchEntry, allowUnmerged: Bool) async throws {}
     func pruneWorktrees(repo: GitRepoInfo) async throws {}
@@ -55,9 +66,34 @@ final class GitCleanupViewInteractionTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeEngine() -> (GitCleanupEngine, GitCleanupViewMockService) {
-        let mock = GitCleanupViewMockService()
+    private func makeEngine(mock: GitCleanupViewMockService = GitCleanupViewMockService()) -> (GitCleanupEngine, GitCleanupViewMockService) {
         return (GitCleanupEngine(service: mock), mock)
+    }
+
+    private func makeBranch(repoID: String, name: String, isDefault: Bool = false, merged: Bool) -> BranchEntry {
+        BranchEntry(
+            id: "\(repoID)/\(name)", repoID: repoID, name: name, isDefault: isDefault,
+            isMergedIntoDefault: merged, aheadOfDefault: merged ? 0 : 1, behindDefault: 0,
+            checkedOutInWorktree: false, mergedViaSquash: false, lastCommitDate: nil,
+            lastCommitAuthor: nil, lastCommitSubject: nil, creationDate: nil,
+            committer: nil, committerEmail: nil, commitCount: 1
+        )
+    }
+
+    private func makeWorktree(repoID: String, name: String, branch: String, isMain: Bool = false) -> WorktreeEntry {
+        WorktreeEntry(
+            id: "\(repoID)/\(name)", repoID: repoID, path: "\(repoID)/\(name)",
+            branch: branch, detachedSHA: nil, isMainWorktree: isMain, isStale: false,
+            dirtyFileCount: 0, sizeBytes: 10, lastCommitDate: nil, lastCommitAuthor: nil,
+            lastCommitSubject: nil, lastCommitCommitter: nil, lastCommitEmail: nil,
+            commitCount: 1, createdAt: nil
+        )
+    }
+
+    private func hostCleanupView(engine: GitCleanupEngine, folder: URL) {
+        engine.startScan(folder: folder, depth: 1)
+        harness.host(GitCleanupView().environmentObject(engine), manager: harness.makeManager())
+        harness.spinLoop(0.8)
     }
 
     // The defaults keys are seeded before hosting because @AppStorage captures
@@ -109,5 +145,45 @@ final class GitCleanupViewInteractionTests: XCTestCase {
         XCTAssertEqual(calls.count, 1)
         XCTAssertEqual(calls.first?.folder.path, tempDir.path)
         XCTAssertEqual(calls.first?.depth, 4)
+    }
+
+    func testSelectAllBranchesUnlocksUnmergedAndProtectsMainAndMaster() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gitcleanup-branches-\(UUID().uuidString)", isDirectory: true)
+        let repoID = folder.path
+        let branches = [
+            makeBranch(repoID: repoID, name: "main", isDefault: true, merged: true),
+            makeBranch(repoID: repoID, name: "master", merged: true),
+            makeBranch(repoID: repoID, name: "feature/unmerged", merged: false)
+        ]
+        let worktrees = [makeWorktree(repoID: repoID, name: "main", branch: "main", isMain: true)]
+        let (engine, _) = makeEngine(mock: GitCleanupViewMockService(worktrees: worktrees, branches: branches))
+        hostCleanupView(engine: engine, folder: folder)
+
+        XCTAssertTrue(try harness.press(containing: "Allow deleting unmerged branches"))
+        XCTAssertTrue(try harness.press(containing: "Select all branches in this repo"))
+        XCTAssertTrue(try harness.waitForElement(containing: "Delete 1 Branches…"))
+        XCTAssertTrue(try harness.pressExactRole("AXButton", label: "Delete 1 Branches…"))
+        XCTAssertTrue(try harness.waitForElement(containing: "1 of them are not merged anywhere"))
+        XCTAssertTrue(try harness.elementExists(containing: "permanently"))
+        XCTAssertTrue(try harness.press(containing: "Cancel"))
+    }
+
+    func testSelectAllWorktreesButtonSelectsAndDeselectsRemovableWorktrees() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gitcleanup-worktrees-\(UUID().uuidString)", isDirectory: true)
+        let repoID = folder.path
+        let worktrees = [
+            makeWorktree(repoID: repoID, name: "main", branch: "main", isMain: true),
+            makeWorktree(repoID: repoID, name: "linked", branch: "feature/linked")
+        ]
+        let (engine, _) = makeEngine(mock: GitCleanupViewMockService(worktrees: worktrees))
+        hostCleanupView(engine: engine, folder: folder)
+
+        XCTAssertTrue(try harness.press(containing: "Select all worktrees in this repo"))
+        XCTAssertTrue(try harness.elementExists(containing: "Deselect all worktrees in this repo"))
+        XCTAssertTrue(try harness.elementExists(containing: "Remove 1 Worktrees…"))
+        XCTAssertTrue(try harness.press(containing: "Deselect all worktrees in this repo"))
+        XCTAssertTrue(try harness.elementExists(containing: "Select all worktrees in this repo"))
     }
 }
