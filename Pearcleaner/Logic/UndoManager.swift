@@ -78,7 +78,9 @@ class FileManagerUndo {
         var finalStatus = false  // Store the final success/failure status
 
         var tempFilePairs: [(trashURL: URL, originalURL: URL)] = []
+        // Keyed by lowercased name, since the default macOS file system is case-insensitive
         var seenFileNames: [String: Int] = [:]
+        var reservedNames: Set<String> = []
 
         let hasProtectedFiles = validURLs.contains { $0.isProtected }
 
@@ -110,7 +112,7 @@ class FileManagerUndo {
 
         let mvCommands = validURLs.map { file -> String in
             let baseName = file.lastPathComponent
-            var count = seenFileNames[baseName] ?? 0
+            var count = seenFileNames[baseName.lowercased()] ?? 0
             var finalName = baseName
 
             // Check for duplicate names within the bundle folder
@@ -119,9 +121,11 @@ class FileManagerUndo {
                     finalName = "\(baseName)-\(count)"
                 }
                 count += 1
-            } while FileManager.default.fileExists(atPath: (bundleFolderPath as NSString).appendingPathComponent(finalName))
+            } while reservedNames.contains(finalName.lowercased())
+                || FileManager.default.fileExists(atPath: (bundleFolderPath as NSString).appendingPathComponent(finalName))
 
-            seenFileNames[baseName] = count
+            seenFileNames[baseName.lowercased()] = count
+            reservedNames.insert(finalName.lowercased())
 
             let destinationURL = bundleFolderURL.appendingPathComponent(finalName)
             tempFilePairs.append((trashURL: destinationURL, originalURL: file))
